@@ -78,7 +78,7 @@ Luna is a three-line change in `.env` plus a restart.
 ## Pairing the number
 
 1. Make sure the Evolution instance exists (`stewie`) and the service is running.
-2. Read the pairing QR:
+2. For local admin retrieval, read the pairing QR:
 
    ```sh
    curl -s -H "Authorization: Bearer $STEWIE_ADMIN_TOKEN" \
@@ -93,6 +93,9 @@ Luna is a three-line change in `.env` plus a restart.
    ```
 
 The pairing is stored by Evolution in Postgres, so it survives restarts.
+For a temporary, limited-scope QR link, set a random `STEWIE_QR_LINK_TOKEN` and
+open `/pair.png/<token>` over HTTPS. This route only returns the QR image and
+does not authorize admin operations. Disable the token after pairing.
 
 ## History context
 

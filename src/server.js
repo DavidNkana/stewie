@@ -352,7 +352,11 @@ function createHandler(deps) {
   }
 
   async function handleQr(res, token, wantImage) {
-    if (!safeEqual(token, config.adminToken)) return json(res, 401, { error: 'unauthorized' });
+    return handleQrWithToken(res, token, wantImage, config.adminToken);
+  }
+
+  async function handleQrWithToken(res, token, wantImage, expectedToken) {
+    if (!expectedToken || !safeEqual(token, expectedToken)) return json(res, 401, { error: 'unauthorized' });
     let payload;
     try {
       payload = await evolution.qr();
@@ -362,7 +366,14 @@ function createHandler(deps) {
     if (wantImage) {
       if (!payload?.base64) return json(res, 404, { error: 'no qr available' });
       const buffer = Buffer.from(String(payload.base64).split(',').pop(), 'base64');
-      res.writeHead(200, { 'content-type': 'image/png', 'content-length': buffer.length });
+      res.writeHead(200, {
+        'content-type': 'image/png',
+        'content-length': buffer.length,
+        'cache-control': 'no-store, no-cache, must-revalidate',
+        pragma: 'no-cache',
+        'referrer-policy': 'no-referrer',
+        'x-content-type-options': 'nosniff'
+      });
       return res.end(buffer);
     }
     return json(res, 200, { code: payload?.code ?? null, pairingCode: payload?.pairingCode ?? null, count: payload?.count ?? null });
@@ -491,6 +502,10 @@ function createHandler(deps) {
 
       if (req.method === 'GET' && pathname.startsWith('/qr.png/')) {
         return await handleQr(res, decodeURIComponent(pathname.slice('/qr.png/'.length)), true);
+      }
+
+      if (req.method === 'GET' && pathname.startsWith('/pair.png/')) {
+        return await handleQrWithToken(res, decodeURIComponent(pathname.slice('/pair.png/'.length)), true, config.qrLinkToken);
       }
 
       if (req.method === 'GET' && pathname.startsWith('/qr/')) {
