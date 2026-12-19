@@ -7,7 +7,7 @@ const path = require('node:path');
 const { createHandler } = require('../src/server');
 const { createMemory } = require('../src/memory');
 const { createPolicy } = require('../src/policy');
-const { buildConfig } = require('../src/config');
+const { buildConfig, validateConfig } = require('../src/config');
 
 const WEBHOOK_TOKEN = 'webhook-secret';
 const ADMIN_TOKEN = 'admin-secret';
@@ -21,6 +21,7 @@ function build({ reply = 'sure thing' } = {}) {
     ...buildConfig({
       STEWIE_WEBHOOK_TOKEN: WEBHOOK_TOKEN,
       STEWIE_ADMIN_TOKEN: ADMIN_TOKEN,
+      STEWIE_QR_LINK_TOKEN: 'qr-link-secret',
       STEWIE_BOT_NAME: 'stewie'
     }),
     webhookToken: WEBHOOK_TOKEN,
@@ -194,6 +195,29 @@ test('qr endpoint requires the admin token and can return a png', async () => {
   assert.equal((await request(handler, 'GET', '/qr/' + ADMIN_TOKEN)).status, 200);
   assert.equal((await request(handler, 'GET', '/qr.png/' + ADMIN_TOKEN)).status, 200);
   assert.equal((await request(handler, 'GET', '/qr.png/wrong')).status, 401);
+});
+
+test('temporary pairing QR token is read-only and does not grant admin access', async () => {
+  const { handler } = build();
+  const result = await request(handler, 'GET', '/pair.png/qr-link-secret');
+  assert.equal(result.status, 200);
+  assert.match(result.headers['content-type'], /image\/png/);
+  assert.equal(result.headers['cache-control'], 'no-store, no-cache, must-revalidate');
+  assert.equal((await request(handler, 'GET', '/pair.png/wrong')).status, 401);
+  assert.equal((await request(handler, 'GET', '/admin/groups', '', {
+    authorization: 'Bearer qr-link-secret'
+  })).status, 401);
+});
+
+test('configuration rejects reusing the admin token as the QR link token', () => {
+  const config = buildConfig({
+    EVOLUTION_API_KEY: 'evolution-secret',
+    STEWIE_WEBHOOK_TOKEN: 'webhook-secret',
+    STEWIE_ADMIN_TOKEN: 'same-secret',
+    STEWIE_QR_LINK_TOKEN: 'same-secret',
+    STEWIE_MODEL_API_KEY: 'model-secret'
+  });
+  assert.throws(() => validateConfig(config), /STEWIE_QR_LINK_TOKEN must differ from STEWIE_ADMIN_TOKEN/);
 });
 
 test('health endpoint reports readiness', async () => {

@@ -37,6 +37,7 @@ function buildConfig(env = process.env) {
     evolutionInstance: env.EVOLUTION_INSTANCE || DEFAULTS.evolutionInstance,
     webhookToken: env.STEWIE_WEBHOOK_TOKEN || '',
     adminToken: env.STEWIE_ADMIN_TOKEN || '',
+    qrLinkToken: env.STEWIE_QR_LINK_TOKEN || '',
     // Model credentials are provider specific. STEWIE_MODEL_* wins so that a
     // global OPENAI_API_KEY in the shell cannot silently point the bot at the
     // wrong provider.
@@ -81,6 +82,9 @@ function validateConfig(config) {
   if (!config.adminToken) missing.push('STEWIE_ADMIN_TOKEN');
   if (!config.modelApiKey) missing.push('STEWIE_MODEL_API_KEY');
   if (missing.length) throw new Error(`missing required configuration: ${missing.join(', ')}`);
+  if (config.qrLinkToken && config.qrLinkToken === config.adminToken) {
+    throw new Error('STEWIE_QR_LINK_TOKEN must differ from STEWIE_ADMIN_TOKEN');
+  }
   if (!MODES.has(config.groupMode)) throw new Error(`invalid STEWIE_GROUP_MODE: ${config.groupMode}`);
   if (!MODES.has(config.dmMode)) throw new Error(`invalid STEWIE_DM_MODE: ${config.dmMode}`);
   if (config.responseProbability < 0 || config.responseProbability > 1) {
