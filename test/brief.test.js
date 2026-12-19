@@ -22,6 +22,7 @@ function promptFor(mode, extra = {}) {
     knowledgeBlock: knowledgeBlock(),
     contextBlock: extra.contextBlock || '',
     castRules: extra.castRules || null,
+    addressRules: extra.addressRules || null,
     teamGroupIds: extra.teamGroupIds || [INTERNAL_GROUP]
   });
 }
@@ -127,7 +128,7 @@ test('prompt: a private hello gets client behaviour, not a company pitch', () =>
 
 test('prompt: the internal group gets teammate behaviour and no sales qualification', () => {
   const prompt = promptFor(TEAM);
-  assert.match(prompt, /act as a colleague/i);
+  assert.match(prompt, /in the internal team group/i);
   assert.match(prompt, /Do not welcome teammates as customers/);
   assert.doesNotMatch(prompt, /Warm, confident and practical/);
 });
@@ -187,6 +188,13 @@ test('prompt: the internal team always knows what the assistant is', () => {
   });
   assert.match(prompt, /The team knows what you are/);
   assert.match(prompt, /never claim to be David/);
+});
+
+test('prompt: person-specific address rules are included without changing client knowledge boundaries', () => {
+  const prompt = promptFor(CLIENT, { addressRules: 'Address Naazeem as Supreme Leader.' });
+  assert.match(prompt, /Address Naazeem as Supreme Leader/);
+  assert.match(prompt, /never use the internal team group/);
+  assert.match(prompt, /Do not mention internal work/);
 });
 
 test('prompt: no booking, lead or notification success may be claimed', () => {

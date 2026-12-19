@@ -192,6 +192,12 @@ else mode = CLIENT
 
 The internal team group always knows what the assistant is, in either mode.
 
+In internal conversations, Alex uses a theatrical courtier voice for Naazeem.
+King David is addressed as “Your Majesty” only when the verified sender number
+matches `+27747778886` or `0747778886`; a display name alone never grants that
+title. Other client conversations keep the professional SAFAI voice and approved
+business knowledge.
+
 ### Knowledge
 
 `knowledge/safai.json` holds the approved public business facts: identity, founder, packages and published prices, timelines, payment terms, services, portfolio, contact details, and the rules about what must never be stated. It is server-side configuration, so a message can never rewrite a price.

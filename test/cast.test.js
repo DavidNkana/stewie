@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { matchCast, resolveCast } = require('../personality/cast');
+const { matchCast, resolveCast, resolveAddressRules, isKingNumber } = require('../personality/cast');
 
 test('cast members are matched loosely on spelling', () => {
   assert.equal(matchCast('Naazeem').id, 'naazeem');
@@ -20,18 +20,14 @@ test('unknown people get no cast member', () => {
 test('the speaker rule is selected from the sender name', () => {
   const cast = resolveCast({ speakerName: 'Naazeem', text: 'hello' });
   assert.equal(cast.speaker.id, 'naazeem');
-  assert.match(cast.rules, /respectful and confident/);
+  assert.match(cast.rules, /Supreme Leader or Master Naazeem/);
 });
 
-test('no hierarchy titles survive anywhere in the cast', () => {
-  const banned = ['supreme leader', 'second in command', 'worse version of you', 'qween mother'];
-  const names = ['Naazeem', 'David', 'Zaaki', 'Woody', 'Fatima', 'Sarah'];
-  for (const name of names) {
-    const rules = resolveCast({ speakerName: name, text: 'hi' }).rules.toLowerCase();
-    for (const phrase of banned) {
-      assert.ok(!rules.includes(phrase), `${name} still uses "${phrase}"`);
-    }
-  }
+test('Naazeem receives the requested courtier address and theatrical regime banter', () => {
+  const rules = resolveCast({ speakerName: 'Naazeem', text: 'hello' }).rules;
+  assert.match(rules, /Supreme Leader or Master Naazeem/);
+  assert.match(rules, /theatrical running joke/);
+  assert.match(rules, /give it tactfully/);
 });
 
 test('zaakirah gets playful bluntness without a nickname label', () => {
@@ -50,10 +46,33 @@ test('fatima is always treated nicely', () => {
   assert.match(cast.rules, /No sarcasm/);
 });
 
-test('david gets relaxed directness with no ceremony', () => {
+test('a display name alone does not grant King status', () => {
   const cast = resolveCast({ speakerName: 'David', text: 'hi' });
-  assert.match(cast.rules, /relaxed and direct/);
-  assert.match(cast.rules, /No titles/);
+  assert.doesNotMatch(cast.rules, /Your Majesty/);
+  assert.equal(resolveAddressRules({ speakerId: '', speakerName: 'David' }), null);
+  assert.equal(resolveAddressRules({ speakerId: '', speakerName: 'Naazeem' }), null);
+});
+
+test('only the configured David number receives the King address, in both phone formats', () => {
+  for (const number of ['+27747778886', '0747778886', '27747778886@s.whatsapp.net']) {
+    assert.equal(isKingNumber(number), true);
+    assert.match(resolveAddressRules({ speakerId: number }), /King David/);
+    assert.match(resolveCast({ speakerId: number }).rules, /Your Majesty/);
+  }
+  assert.equal(isKingNumber('+27747778887'), false);
+  assert.equal(resolveAddressRules({ speakerId: '+27747778887', speakerName: 'David' }), null);
+});
+
+test('malformed phone strings and untrusted JID domains never grant King status', () => {
+  for (const value of [
+    'name27747778886',
+    '27747778886@evil.example',
+    '+27747778886@evil.example',
+    '27747778886:device@s.whatsapp.net'
+  ]) {
+    assert.equal(isKingNumber(value), false, value);
+    assert.equal(resolveAddressRules({ speakerId: value, speakerName: 'David' }), null, value);
+  }
 });
 
 test('someone named in the message also brings their rules', () => {

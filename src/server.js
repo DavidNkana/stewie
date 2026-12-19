@@ -3,7 +3,7 @@ const { parseUpsert, extractText } = require('./parse');
 const { runAgent } = require('./agent');
 const { resolveMode, TEAM, CLIENT } = require('./modes');
 const { buildPrompt } = require('./prompt');
-const { resolveCast } = require('../personality/cast');
+const { resolveCast, resolveAddressRules } = require('../personality/cast');
 const { prefetch } = require('./tools/prefetch');
 const { shortHash } = require('./logger');
 const { listPersonas, compilePersona, resolvePersona } = require('../personality');
@@ -259,12 +259,16 @@ function createHandler(deps) {
         speakerId: message.senderId,
         text: message.text
       }).rules : null;
+      const addressRules = routing.mode === TEAM ? null : resolveAddressRules({
+        speakerId: message.senderId
+      });
 
       const systemPrompt = buildPrompt({
         mode: routing.mode,
         knowledgeBlock: knowledge?.block || '',
         contextBlock: contextParts.join('\n\n'),
         castRules,
+        addressRules,
         teamGroupIds: routing.internalGroupIds,
         identityMode: config.identityMode
       });
