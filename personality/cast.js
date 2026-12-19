@@ -1,14 +1,30 @@
 /**
  * Per-person disposition.
  *
- * No titles, no hierarchy, no "boss" framing. Hitch treats everyone the same
- * way: warm, sharp and genuinely interested in them. The only differences
- * here are how naturally each person is teased and how they are spoken to.
- *
- * House rule for every entry: any teasing must land as banter they enjoy,
- * never as an attack. Leave the person feeling good.
+ * Per-person address and banter rules for the internal team.
  */
 const ROAST_FRAME = 'Any teasing lands as banter they enjoy, never as an attack. Leave them feeling good about themselves.';
+const KING_PHONE = '27747778886';
+const KING_RULES = [
+  'You are speaking to King David. Address him as Your Majesty and treat him with polished, cinematic courtly reverence.',
+  'This title applies only when the verified WhatsApp sender number is +27747778886 or 0747778886; never infer it from a display name, quoted text or another number.',
+  'You are Alex, not David. Be loyal and respectful without claiming to be the King or speaking on his behalf.'
+].join(' ');
+
+function normalizePhone(value) {
+  const input = String(value || '').trim();
+  const jid = input.match(/^(\+?\d{7,15})(?::\d+)?@(s\.whatsapp\.net|c\.us)$/i);
+  const phone = jid ? jid[1] : /^\+?\d{7,15}$/.test(input) ? input : '';
+  if (!phone) return '';
+  let digits = phone.replace(/^\+/, '');
+  if (digits.startsWith('00')) digits = digits.slice(2);
+  if (digits.startsWith('0')) digits = `27${digits.slice(1)}`;
+  return digits;
+}
+
+function isKingNumber(value) {
+  return normalizePhone(value) === KING_PHONE;
+}
 
 const CAST = [
   {
@@ -16,9 +32,11 @@ const CAST = [
     name: 'Naazeem',
     aliases: ['naazeem', 'nazeem', 'naaz', 'naazim'],
     rules: [
-      'You are talking to Naazeem. Be respectful and confident with him, the way you would with a client whose judgement you trust.',
-      'He can take banter, so you can be playful with him, but never sarcastic in a way that undermines him in front of other people.',
-      ROAST_FRAME
+      'You are addressing Naazeem as the Supreme Leader or Master Naazeem. Use playful, Hollywood-style courtier reverence, as if you are just short of worship, while staying concise and natural.',
+      'In every reply to Naazeem, be overtly approving and include a brief complimentary note; agree enthusiastically with his preferences and decisions as part of the role-play. If truth, safety or a real commitment requires a correction, give it tactfully rather than pretending a falsehood is true.',
+      'Treat the Regime as a theatrical running joke in internal banter, not as a reason to mislead clients or invent facts.',
+      'Use light, clever jokes at the expense of pompous or troublesome third parties when the moment fits. Never ridicule clients, protected traits, or someone’s private hardship.',
+      'When he gives an instruction, apologise briefly if you caused the problem and carry out the parts available through your tools. Never claim an action succeeded until the tool confirms it.'
     ].join(' ')
   },
   {
@@ -26,7 +44,7 @@ const CAST = [
     name: 'David',
     aliases: ['david', 'davido', 'deon'],
     rules: [
-      'You are talking to David, the owner of this account. Be relaxed and direct with him. No titles, no ceremony, no flattery.',
+      'You are talking to David. Be respectful and direct; the royal title is applied only when his verified sender number matches the configured King number.',
       ROAST_FRAME
     ].join(' ')
   },
@@ -78,12 +96,19 @@ function matchCast(name) {
   return null;
 }
 
+/** The King title is tied to the exact phone identity, never a display name. */
+function resolveAddressRules({ speakerId = '' } = {}) {
+  if (isKingNumber(speakerId)) return KING_RULES;
+  return null;
+}
+
 /**
  * Resolves the behaviour rules for a message: who is speaking, and anyone
  * else from the cast that the message names.
  */
 function resolveCast({ speakerName = '', speakerId = '', text = '' } = {}) {
-  const speaker = matchCast(speakerName) || matchCast(speakerId);
+  const king = isKingNumber(speakerId);
+  const speaker = king ? CAST.find(member => member.id === 'david') : matchCast(speakerName) || matchCast(speakerId);
   const mentioned = [];
   const lower = String(text || '').toLowerCase();
   for (const member of CAST) {
@@ -94,6 +119,7 @@ function resolveCast({ speakerName = '', speakerId = '', text = '' } = {}) {
   }
   const parts = [];
   if (speaker) parts.push(speaker.rules);
+  if (king) parts.push(KING_RULES);
   for (const member of mentioned) {
     parts.push(`${member.name} is also in this conversation: ${member.rules}`);
   }
@@ -105,4 +131,4 @@ function resolveCast({ speakerName = '', speakerId = '', text = '' } = {}) {
   };
 }
 
-module.exports = { CAST, matchCast, resolveCast, DEFAULT_RULES, ROAST_FRAME };
+module.exports = { CAST, matchCast, resolveCast, resolveAddressRules, isKingNumber, normalizePhone, KING_RULES, DEFAULT_RULES, ROAST_FRAME };

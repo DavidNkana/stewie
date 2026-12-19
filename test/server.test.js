@@ -28,6 +28,7 @@ function build({ reply = 'sure thing' } = {}) {
   };
   const memory = createMemory({ file: tempFile() });
   const sent = [];
+  const prompts = [];
   const evolution = {
     sendText: async (to, text) => { sent.push({ to, text }); return { ok: true }; },
     groupInfo: async () => ({ subject: 'Test Group' }),
@@ -37,14 +38,17 @@ function build({ reply = 'sure thing' } = {}) {
   const brain = {
     generate: async () => reply,
     complete: async () => 'ok',
-    buildMessages: () => [{ role: 'user', content: 'test' }],
+    buildMessages: ({ systemPrompt }) => {
+      prompts.push(systemPrompt);
+      return [{ role: 'user', content: 'test' }];
+    },
     chat: async () => ({ content: reply, toolCalls: [] })
   };
   const tools = { schemas: [], selectSchemas: () => [], execute: async () => ({ ok: true, result: null }), has: () => false };
   const policy = createPolicy(config);
   const logger = { info() {}, warn() {}, error() {}, debug() {} };
   const handler = createHandler({ config, evolution, memory, policy, brain, tools, logger });
-  return { handler, memory, sent, config, evolution, brain, tools };
+  return { handler, memory, sent, prompts, config, evolution, brain, tools };
 }
 
 function request(handler, method, url, body = '', headers = {}) {
@@ -62,12 +66,12 @@ function request(handler, method, url, body = '', headers = {}) {
   });
 }
 
-function webhookPayload(text, { id = 'm1', jid = '120363000000000000@g.us', fromMe = false } = {}) {
+function webhookPayload(text, { id = 'm1', jid = '120363000000000000@g.us', participant = '27747778886@s.whatsapp.net', fromMe = false } = {}) {
   return JSON.stringify({
     event: 'MESSAGES_UPSERT',
     instance: 'stewie',
     data: {
-      key: { remoteJid: jid, fromMe, id, participant: '27747778886@s.whatsapp.net' },
+      key: { remoteJid: jid, fromMe, id, participant },
       pushName: 'David',
       messageTimestamp: Date.now(),
       message: { conversation: text }
@@ -134,6 +138,25 @@ test('direct chats reply without needing a group to be enabled', async () => {
   await request(handler, 'POST', `/webhook/${WEBHOOK_TOKEN}`, webhookPayload('hello there', { id: 'dm-1', jid: '27747778886@s.whatsapp.net' }));
   await settle();
   assert.equal(sent.length, 1);
+});
+
+test('only the exact WhatsApp sender JID adds King address rules to a client prompt', async () => {
+  const valid = build();
+  await request(valid.handler, 'POST', `/webhook/${WEBHOOK_TOKEN}`, webhookPayload('hello', {
+    id: 'king-valid',
+    jid: '27747778886@s.whatsapp.net'
+  }));
+  await settle();
+  assert.match(valid.prompts[0], /King David/);
+  assert.match(valid.prompts[0], /Your Majesty/);
+
+  const malformed = build();
+  await request(malformed.handler, 'POST', `/webhook/${WEBHOOK_TOKEN}`, webhookPayload('stewie hello', {
+    id: 'king-invalid',
+    participant: '27747778886@evil.example'
+  }));
+  await settle();
+  assert.doesNotMatch(malformed.prompts[0], /King David|Your Majesty/);
 });
 
 test('admin routes require the bearer token', async () => {

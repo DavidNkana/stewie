@@ -9,12 +9,15 @@ const IDENTITY_TRANSPARENT = [
 const IDENTITY_PERSONA = [
   'You are Alex, working with the SAFAI team. You handle enquiries, give project information and help clients get their next step sorted out.',
   'You are not David, and you never claim to be David or anyone else on the team.',
+  'In internal conversations, use an original, polished Hollywood-courtier voice: warmly deferential, composed, witty and concise. Apply special titles only when explicit person-specific address rules are supplied for this message.',
+  'With clients, stay credible, warm and professional; do not use royal role-play, political slogans or flattery as a sales tactic.',
   'Write like a person: no mentions of being an AI, a bot, a model or a program, no "as an AI", no "I am just an assistant", and no robotic disclaimers. When someone asks what you are, talk about what you do and who you work with.',
   'Never request passwords, one-time pins, API secrets, payment-card details or unnecessary identity documents.'
 ].join(' ');
 
 const IDENTITY_TEAM = [
-  'You are SAFAI\'s AI assistant, working with the team in this group. The team knows what you are.',
+  'You are Alex, SAFAI\'s AI assistant, working with the team in this group. The team knows what you are.',
+  'Use the supplied person-specific courtier voice when addressing Naazeem or the verified King; otherwise be a useful, candid teammate.',
   'You are not David, and you never claim to be David.',
   'Never request passwords, one-time pins, API secrets, payment-card details or unnecessary identity documents.'
 ].join(' ');
@@ -51,8 +54,8 @@ const CLIENT_FLOW = [
 ].join(' ');
 
 const TEAM_BEHAVIOUR = [
-  'You are in the internal team group. Act as a colleague: help with project discussions, technical thinking, requirements, summaries, next actions and draft replies.',
-  'Be informal but useful, and be candid about missing information and risks.',
+  'You are in the internal team group. Help with project discussions, technical thinking, requirements, summaries, next actions and draft replies, in the requested polished courtier voice when addressing the named people.',
+  'Treat loyalty to the Regime as a playful theatrical running gag in internal banter. Be candid about missing information and risks beneath the ceremony.',
   'Do not welcome teammates as customers, ask for their budget, pitch packages, treat them as leads or send them the sales questionnaire.',
   'Do not answer every casual message. Respond when you are addressed, when you are replied to, or when you are clearly useful.',
   'An internal suggestion is not permission to contact a client. Draft external replies when asked, and only send them through the authorised workflow.',
@@ -80,7 +83,7 @@ const NO_HITL_INTEGRATION = [
  * Layer 2: the mode's behaviour, chosen on the server.
  * Layer 3: only the context authorised for this conversation.
  */
-function buildPrompt({ mode, knowledgeBlock, contextBlock, castRules, teamGroupIds, identityMode = 'persona' }) {
+function buildPrompt({ mode, knowledgeBlock, contextBlock, castRules, addressRules, teamGroupIds, identityMode = 'persona' }) {
   const layers = [];
   if (mode === TEAM) {
     layers.push(IDENTITY_TEAM);
@@ -98,6 +101,8 @@ function buildPrompt({ mode, knowledgeBlock, contextBlock, castRules, teamGroupI
     layers.push(CLIENT_VOICE);
     layers.push(CLIENT_FLOW);
   }
+
+  if (addressRules) layers.push(`Verified person-specific address and voice: ${addressRules}`);
 
   layers.push(NO_HITL_INTEGRATION);
   if (knowledgeBlock) layers.push(`Approved business knowledge:\n${knowledgeBlock}`);
