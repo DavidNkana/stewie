@@ -16,13 +16,19 @@ function tempFile() {
   return path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'stewie-')), 'state.json');
 }
 
-function build({ reply = 'sure thing' } = {}) {
+function build({ reply = 'sure thing', prefetch } = {}) {
   const config = {
     ...buildConfig({
       STEWIE_WEBHOOK_TOKEN: WEBHOOK_TOKEN,
       STEWIE_ADMIN_TOKEN: ADMIN_TOKEN,
       STEWIE_QR_LINK_TOKEN: 'qr-link-secret',
-      STEWIE_BOT_NAME: 'stewie'
+      STEWIE_BOT_NAME: 'Alex',
+      STEWIE_BOT_ALIASES: 'Stewie',
+      STEWIE_BOT_NUMBER: '+15550000002',
+      STEWIE_NAAZEEM_NUMBER: '+15550000003',
+      STEWIE_KING_NUMBER: '+15550000004',
+      STEWIE_ADMIN_NUMBERS: '+15550000003,+15550000004',
+      STEWIE_INTERNAL_GROUP_IDS: '120363000000000000@g.us'
     }),
     webhookToken: WEBHOOK_TOKEN,
     adminToken: ADMIN_TOKEN
@@ -30,6 +36,7 @@ function build({ reply = 'sure thing' } = {}) {
   const memory = createMemory({ file: tempFile() });
   const sent = [];
   const prompts = [];
+  const builtMessages = [];
   const evolution = {
     sendText: async (to, text) => { sent.push({ to, text }); return { ok: true }; },
     groupInfo: async () => ({ subject: 'Test Group' }),
@@ -39,8 +46,10 @@ function build({ reply = 'sure thing' } = {}) {
   const brain = {
     generate: async () => reply,
     complete: async () => 'ok',
-    buildMessages: ({ systemPrompt }) => {
+    buildMessages: input => {
+      const { systemPrompt } = input;
       prompts.push(systemPrompt);
+      builtMessages.push(input);
       return [{ role: 'user', content: 'test' }];
     },
     chat: async () => ({ content: reply, toolCalls: [] })
@@ -48,8 +57,8 @@ function build({ reply = 'sure thing' } = {}) {
   const tools = { schemas: [], selectSchemas: () => [], execute: async () => ({ ok: true, result: null }), has: () => false };
   const policy = createPolicy(config);
   const logger = { info() {}, warn() {}, error() {}, debug() {} };
-  const handler = createHandler({ config, evolution, memory, policy, brain, tools, logger });
-  return { handler, memory, sent, prompts, config, evolution, brain, tools };
+  const handler = createHandler({ config, evolution, memory, policy, brain, tools, logger, prefetch });
+  return { handler, memory, sent, prompts, builtMessages, config, evolution, brain, tools };
 }
 
 function request(handler, method, url, body = '', headers = {}) {
@@ -67,20 +76,21 @@ function request(handler, method, url, body = '', headers = {}) {
   });
 }
 
-function webhookPayload(text, { id = 'm1', jid = '120363000000000000@g.us', participant = '27747778886@s.whatsapp.net', fromMe = false } = {}) {
+function webhookPayload(text, { id = 'm1', jid = '120363000000000000@g.us', participant = '15550000001@s.whatsapp.net', pushName = 'Fixture User', contextInfo, message, fromMe = false } = {}) {
   return JSON.stringify({
     event: 'MESSAGES_UPSERT',
     instance: 'stewie',
     data: {
       key: { remoteJid: jid, fromMe, id, participant },
-      pushName: 'David',
+      pushName,
       messageTimestamp: Date.now(),
-      message: { conversation: text }
+      message: message || { conversation: text },
+      ...(contextInfo ? { contextInfo } : {})
     }
   });
 }
 
-async function settle(ms = 40) {
+async function settle(ms = 250) {
   await new Promise(resolve => setTimeout(resolve, ms));
 }
 
@@ -97,13 +107,15 @@ test('webhook rejects malformed json with 400', async () => {
 });
 
 test('a mentioned group message produces one reply', async () => {
-  const { handler, sent } = build();
+  const { handler, sent, prompts } = build();
   const result = await request(handler, 'POST', `/webhook/${WEBHOOK_TOKEN}`, webhookPayload('stewie are you there?'));
   assert.equal(result.status, 200);
   await settle();
   assert.equal(sent.length, 1);
   assert.equal(sent[0].to, '120363000000000000@g.us');
   assert.equal(sent[0].text, 'sure thing');
+  assert.match(prompts[0], /SOCIAL mode/);
+  assert.doesNotMatch(prompts[0], /internal team group ids/);
 });
 
 test('duplicate deliveries of the same message id reply once', async () => {
@@ -136,7 +148,7 @@ test('a group can be switched off explicitly', async () => {
 
 test('direct chats reply without needing a group to be enabled', async () => {
   const { handler, sent } = build();
-  await request(handler, 'POST', `/webhook/${WEBHOOK_TOKEN}`, webhookPayload('hello there', { id: 'dm-1', jid: '27747778886@s.whatsapp.net' }));
+  await request(handler, 'POST', `/webhook/${WEBHOOK_TOKEN}`, webhookPayload('hello there', { id: 'dm-1', jid: '15550000001@s.whatsapp.net' }));
   await settle();
   assert.equal(sent.length, 1);
 });
@@ -145,7 +157,7 @@ test('only the exact WhatsApp sender JID adds King address rules to a client pro
   const valid = build();
   await request(valid.handler, 'POST', `/webhook/${WEBHOOK_TOKEN}`, webhookPayload('hello', {
     id: 'king-valid',
-    jid: '27747778886@s.whatsapp.net'
+    jid: '15550000004@s.whatsapp.net'
   }));
   await settle();
   assert.match(valid.prompts[0], /King David/);
@@ -154,10 +166,123 @@ test('only the exact WhatsApp sender JID adds King address rules to a client pro
   const malformed = build();
   await request(malformed.handler, 'POST', `/webhook/${WEBHOOK_TOKEN}`, webhookPayload('stewie hello', {
     id: 'king-invalid',
-    participant: '27747778886@evil.example'
+    participant: '15550000004@evil.example'
   }));
   await settle();
   assert.doesNotMatch(malformed.prompts[0], /King David|Your Majesty/);
+});
+
+test('native mention and quoted reply engage Alex without typed aliases', async () => {
+  const app = build({ reply: 'Who do you mean?' });
+  await request(app.handler, 'POST', `/webhook/${WEBHOOK_TOKEN}`, webhookPayload('Who was Julius Caesar?', {
+    id: 'native-mention',
+    contextInfo: { mentionedJid: ['15550000002@s.whatsapp.net'] }
+  }));
+  await settle();
+  assert.equal(app.sent.length, 1);
+  assert.deepEqual(app.builtMessages[0].message.mentionedJids, ['15550000002@s.whatsapp.net']);
+  assert.equal(app.builtMessages[0].history.some(entry => entry.messageId === 'native-mention'), false);
+
+  const previousReply = app.memory.history('120363000000000000@g.us', 20, 'group').find(entry => entry.role === 'assistant');
+  await request(app.handler, 'POST', `/webhook/${WEBHOOK_TOKEN}`, webhookPayload('How did he die?', {
+    id: 'quoted-followup',
+    contextInfo: {
+      stanzaId: previousReply.messageId,
+      participant: '15550000002@s.whatsapp.net',
+      quotedMessage: { conversation: 'Who do you mean?' }
+    }
+  }));
+  await settle();
+  assert.equal(app.sent.length, 2);
+  assert.equal(app.builtMessages[1].message.quoted.isAlexMessage, true);
+  assert.equal(app.builtMessages[1].history.some(entry => entry.messageId === 'quoted-followup'), false);
+});
+
+test('PDF attachment text is prefetched into the model context', async () => {
+  let prefetchedUrl = null;
+  const app = build({
+    prefetch: async ({ message }) => {
+      prefetchedUrl = message.document?.url || null;
+      return 'Extracted document fact: the delivery date is 12 March.';
+    }
+  });
+  await request(app.handler, 'POST', `/webhook/${WEBHOOK_TOKEN}`, webhookPayload('Summarize this document', {
+    id: 'pdf-attachment',
+    jid: '15550000001@s.whatsapp.net',
+    message: {
+      documentMessage: {
+        url: 'https://files.example/brief.pdf',
+        mimetype: 'application/pdf',
+        fileName: 'brief.pdf',
+        caption: 'Summarize this document'
+      }
+    }
+  }));
+  await settle();
+  assert.equal(prefetchedUrl, 'https://files.example/brief.pdf');
+  assert.match(app.prompts[0], /Reference material from this message/);
+  assert.match(app.prompts[0], /delivery date is 12 March/);
+});
+
+test('messages accepted before a batch persistence failure are still scheduled', async () => {
+  const app = build();
+  app.config.maxInboxPending = 1;
+  const first = JSON.parse(webhookPayload('Alex, first message', { id: 'batch-first' }));
+  const second = structuredClone(first.data);
+  second.key.id = 'batch-second';
+  second.message = { conversation: 'Alex, second message' };
+  const batch = JSON.stringify({ ...first, data: [first.data, second] });
+
+  const failedBatch = await request(app.handler, 'POST', `/webhook/${WEBHOOK_TOKEN}`, batch);
+  assert.equal(failedBatch.status, 503);
+  await settle();
+  assert.equal(app.sent.length, 1);
+
+  const retry = await request(app.handler, 'POST', `/webhook/${WEBHOOK_TOKEN}`, batch);
+  assert.equal(retry.status, 200);
+  await settle();
+  assert.equal(app.sent.length, 2);
+});
+
+test('same speaker can continue a question thread without repeating Alex', async () => {
+  const app = build({ reply: 'What is your budget?' });
+  await request(app.handler, 'POST', `/webhook/${WEBHOOK_TOKEN}`, webhookPayload('I need a booking app', {
+    id: 'budget-question',
+    contextInfo: { mentionedJid: ['15550000002@s.whatsapp.net'] }
+  }));
+  await settle();
+  await request(app.handler, 'POST', `/webhook/${WEBHOOK_TOKEN}`, webhookPayload('R150,000', { id: 'budget-answer' }));
+  await settle();
+  assert.equal(app.sent.length, 2);
+  assert.equal(app.builtMessages[1].message.text, 'R150,000');
+  assert.equal(app.builtMessages[1].history.some(entry => entry.messageId === 'budget-answer'), false);
+});
+
+test('another participant does not inherit someone else’s active thread', async () => {
+  const app = build({ reply: 'What budget are you considering?' });
+  await request(app.handler, 'POST', `/webhook/${WEBHOOK_TOKEN}`, webhookPayload('I need an app', {
+    id: 'first-speaker',
+    participant: '15550000001@s.whatsapp.net',
+    contextInfo: { mentionedJid: ['15550000002@s.whatsapp.net'] }
+  }));
+  await settle();
+  await request(app.handler, 'POST', `/webhook/${WEBHOOK_TOKEN}`, webhookPayload('R150,000', {
+    id: 'second-speaker',
+    participant: '15550000009@s.whatsapp.net'
+  }));
+  await settle();
+  assert.equal(app.sent.length, 1);
+});
+
+test('mandatory replies cannot be silenced by the model token', async () => {
+  const app = build({ reply: '[SILENT]' });
+  await request(app.handler, 'POST', `/webhook/${WEBHOOK_TOKEN}`, webhookPayload('Alex, what is 2+2?', {
+    id: 'mandatory-silent',
+    contextInfo: { mentionedJid: ['15550000002@s.whatsapp.net'] }
+  }));
+  await settle();
+  assert.equal(app.sent.length, 1);
+  assert.doesNotMatch(app.sent[0].text, /^\[SILENT\]$/i);
 });
 
 test('admin routes require the bearer token', async () => {
@@ -243,7 +368,7 @@ test('a failed send pauses further sends instead of stalling the queue', async (
 test('an unresolvable group name is looked up once, not on every message', async () => {
   let lookups = 0;
   const app = build();
-  app.evolution.groupInfo = async () => { lookups++; throw new Error('group not found'); };
+  app.evolution.fetchGroups = async () => { lookups++; throw new Error('group list unavailable'); };
   await request(app.handler, 'POST', `/webhook/${WEBHOOK_TOKEN}`, webhookPayload('stewie hi', { id: 'cache-1' }));
   await settle();
   await request(app.handler, 'POST', `/webhook/${WEBHOOK_TOKEN}`, webhookPayload('stewie hi again', { id: 'cache-2' }));
@@ -251,8 +376,9 @@ test('an unresolvable group name is looked up once, not on every message', async
   assert.equal(lookups, 1);
 });
 
-test('a silent model decision sends nothing', async () => {
+test('a silent model decision sends nothing for ambient group chatter', async () => {
   const app = build();
+  app.memory.updateSettings('120363000000000000@g.us', { mode: 'always' }, 'group');
   app.evolution.sendText = async () => { app.sent.push({ to: 'x', text: 'should not happen' }); };
   const brain = {
     generate: async () => null,
@@ -269,7 +395,7 @@ test('a silent model decision sends nothing', async () => {
     tools: app.tools,
     logger: { info() {}, warn() {}, error() {}, debug() {} }
   });
-  await request(handler, 'POST', `/webhook/${WEBHOOK_TOKEN}`, webhookPayload('stewie hmm', { id: 'silent-1' }));
+  await request(handler, 'POST', `/webhook/${WEBHOOK_TOKEN}`, webhookPayload('morning all', { id: 'silent-1' }));
   await settle();
   assert.equal(app.sent.length, 0);
 });
@@ -558,7 +684,7 @@ test('a failed send in one chat does not silence the bot elsewhere', async () =>
   await request(handler, 'POST', `/webhook/${WEBHOOK_TOKEN}`, webhookPayload('stewie ping', { id: 'bf-1' }));
   await settle(80);
   assert.equal(app.sent.length, 0);
-  await request(handler, 'POST', `/webhook/${WEBHOOK_TOKEN}`, webhookPayload('stewie ping', { id: 'bf-2', jid: '260768479144@s.whatsapp.net' }));
+  await request(handler, 'POST', `/webhook/${WEBHOOK_TOKEN}`, webhookPayload('stewie ping', { id: 'bf-2', jid: '15550000005@s.whatsapp.net' }));
   await settle(80);
   assert.equal(app.sent.length, 1);
 });

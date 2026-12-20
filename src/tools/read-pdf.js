@@ -2,7 +2,7 @@ const { execFile } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { assertPublicUrl } = require('./fetch-url');
+const { fetchPublicBuffer } = require('./fetch-url');
 
 const MAX_PDF_BYTES = 12 * 1024 * 1024;
 
@@ -16,8 +16,8 @@ function run(command, args, options = {}) {
 }
 
 /**
- * Downloads a PDF and extracts its text with poppler's pdftotext.
- * Accepts a public http(s) url or a local file path that was sent in the chat.
+ * Downloads a public PDF or reads a local PDF only from the configured upload directory.
+ * Arbitrary local filesystem paths are never accepted from model/user input.
  */
 async function readPdf(source, options = {}) {
   const maxChars = options.maxChars || 12000;
@@ -25,29 +25,38 @@ async function readPdf(source, options = {}) {
   if (!value) throw new Error('no pdf source given');
 
   let tempFile = null;
-  let filePath = value;
+  let filePath = '';
+  let sourceLabel = '';
 
   if (/^https?:\/\//i.test(value)) {
-    const url = await assertPublicUrl(value);
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), options.timeoutMs || 60000);
-    try {
-      const response = await fetch(url.toString(), {
-        signal: controller.signal,
-        headers: { 'user-agent': 'Mozilla/5.0 (compatible; StewieBot/1.0)' }
-      });
-      if (!response.ok) throw new Error(`download returned ${response.status}`);
-      const buffer = Buffer.from(await response.arrayBuffer());
-      if (buffer.length > MAX_PDF_BYTES) throw new Error('pdf too large');
-      tempFile = path.join(os.tmpdir(), `stewie-${process.pid}-${Date.now()}.pdf`);
-      fs.writeFileSync(tempFile, buffer);
-      filePath = tempFile;
-    } finally {
-      clearTimeout(timer);
-    }
+    const downloaded = await fetchPublicBuffer(value, {
+      timeoutMs: options.timeoutMs || 60000,
+      maxBytes: MAX_PDF_BYTES,
+      maxRedirects: 3
+    });
+    if (!downloaded.buffer.subarray(0, 5).equals(Buffer.from('%PDF-'))) throw new Error('download is not a PDF');
+    tempFile = path.join(os.tmpdir(), `stewie-${process.pid}-${Date.now()}.pdf`);
+    fs.writeFileSync(tempFile, downloaded.buffer, { mode: 0o600 });
+    filePath = tempFile;
+    sourceLabel = downloaded.url;
   } else {
-    if (!fs.existsSync(filePath)) throw new Error('file not found');
+    const allowedDir = options.allowedLocalDir;
+    if (!allowedDir) throw new Error('local PDF paths are disabled; use a public https URL or a configured upload');
+    const root = fs.realpathSync(path.resolve(allowedDir));
+    const requestedPath = path.isAbsolute(value) ? value : path.resolve(root, value);
+    const candidate = fs.realpathSync(requestedPath);
+    const relative = path.relative(root, candidate);
+    if (!relative || relative.startsWith(`..${path.sep}`) || relative === '..' || path.isAbsolute(relative)) {
+      throw new Error('local PDF must be inside the configured upload directory');
+    }
+    filePath = candidate;
+    sourceLabel = '[approved local attachment]';
+    if (!fs.statSync(filePath).isFile()) throw new Error('local PDF source is not a regular file');
     if (fs.statSync(filePath).size > MAX_PDF_BYTES) throw new Error('pdf too large');
+    const header = Buffer.alloc(5);
+    const fd = fs.openSync(filePath, 'r');
+    try { fs.readSync(fd, header, 0, 5, 0); } finally { fs.closeSync(fd); }
+    if (!header.equals(Buffer.from('%PDF-'))) throw new Error('local file is not a PDF');
   }
 
   try {
@@ -56,7 +65,7 @@ async function readPdf(source, options = {}) {
     const text = await run('pdftotext', ['-layout', filePath, '-']);
     const cleaned = String(text).replace(/\n{3,}/g, '\n\n').trim();
     return {
-      source: value,
+      source: sourceLabel,
       pages: pages ? Number(pages) : null,
       truncated: cleaned.length > maxChars,
       text: cleaned.slice(0, maxChars)

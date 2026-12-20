@@ -1,0 +1,32 @@
+{
+  "event": "MESSAGES_UPSERT",
+  "instance": "stewie",
+  "data": {
+    "key": {
+      "remoteJid": "120363000000000000@g.us",
+      "fromMe": false,
+      "id": "fixture-group-document-1",
+      "participant": "15550000001@s.whatsapp.net"
+    },
+    "pushName": "Fixture Participant",
+    "messageTimestamp": 1793790334,
+    "instanceId": "fixture-instance-id",
+    "message": {
+      "ephemeralMessage": {
+        "message": {
+          "documentWithCaptionMessage": {
+            "message": {
+              "documentMessage": {
+                "url": "https://files.example/fixture-scope.pdf",
+                "mimetype": "application/pdf",
+                "fileName": "fixture-scope.pdf",
+                "fileLength": 2048,
+                "caption": "Please summarize this scope."
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

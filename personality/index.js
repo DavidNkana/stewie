@@ -3,6 +3,7 @@ const hector = require('./hector');
 const jackSparrow = require('./jack-sparrow');
 const stewieGriffin = require('./stewie-griffin');
 const hitch = require('./hitch');
+const alex = require('./alex');
 const { getCustom } = require('./store');
 
 const PERSONAS = {
@@ -10,7 +11,8 @@ const PERSONAS = {
   [hector.id]: hector,
   [jackSparrow.id]: jackSparrow,
   [stewieGriffin.id]: stewieGriffin,
-  [hitch.id]: hitch
+  [hitch.id]: hitch,
+  [alex.id]: alex
 };
 
 /**

@@ -14,7 +14,7 @@ function brainWith(rounds) {
 
 test('the agent executes tools and returns the final answer', async () => {
   const tools = {
-    schemas: [],
+    schemas: [{ type: 'function', function: { name: 'calculate', parameters: { type: 'object' } } }],
     execute: async (name, args) => ({ ok: true, result: { name, args } })
   };
   const result = await runAgent({
@@ -30,7 +30,7 @@ test('the agent executes tools and returns the final answer', async () => {
 
 test('a looping model is cut off and still produces an answer', async () => {
   const tools = {
-    schemas: [],
+    schemas: [{ type: 'function', function: { name: 'search_history', parameters: { type: 'object' } } }],
     execute: async () => ({ ok: true, result: [] })
   };
   const repeated = { content: '', toolCalls: [{ id: 'c1', function: { name: 'search_history', arguments: '{"query":"x"}' } }] };
@@ -46,7 +46,7 @@ test('a looping model is cut off and still produces an answer', async () => {
 test('a repeated tool call is not executed twice', async () => {
   let executions = 0;
   const tools = {
-    schemas: [],
+    schemas: [{ type: 'function', function: { name: 'search_history', parameters: { type: 'object' } } }],
     execute: async () => { executions += 1; return { ok: true, result: [] }; }
   };
   const repeated = { content: '', toolCalls: [{ id: 'c1', function: { name: 'search_history', arguments: '{"query":"x"}' } }] };

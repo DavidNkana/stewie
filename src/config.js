@@ -7,12 +7,17 @@ const DEFAULTS = {
   botName: 'stewie',
   groupMode: 'mention',
   dmMode: 'always',
-  cooldownSeconds: 20,
+  cooldownSeconds: 0,
   maxRepliesPerChatPerHour: 20,
   maxRepliesPerHour: 60,
-  historySize: 20,
+  historySize: 30,
+  contextMaxChars: 14000,
   contextMessages: 0,
   retentionDays: 7,
+  continuationWindowMs: 15 * 60 * 1000,
+  maxInboxPending: 500,
+  maxMessageAttempts: 3,
+  socialGroupIds: '*',
   responseProbability: 1,
   requestTimeoutMs: 20000,
   evolutionTimeoutMs: 15000,
@@ -26,6 +31,10 @@ const MODES = new Set(['never', 'mention', 'question', 'addressed', 'active', 'a
 function int(value, fallback) {
   const parsed = Number(value);
   return Number.isFinite(parsed) ? Math.trunc(parsed) : fallback;
+}
+
+function csv(value) {
+  return String(value || '').split(',').map(item => item.trim()).filter(Boolean);
 }
 
 function buildConfig(env = process.env) {
@@ -46,17 +55,28 @@ function buildConfig(env = process.env) {
     model: env.STEWIE_MODEL || env.OPENAI_MODEL || DEFAULTS.model,
     botName: env.STEWIE_BOT_NAME || DEFAULTS.botName,
     aliases: (env.STEWIE_BOT_ALIASES || '').split(',').map(item => item.trim().toLowerCase()).filter(Boolean),
+    identityNumbers: {
+      bot: env.STEWIE_BOT_NUMBER || '',
+      naazeem: env.STEWIE_NAAZEEM_NUMBER || '',
+      king: env.STEWIE_KING_NUMBER || '',
+      admins: csv(env.STEWIE_ADMIN_NUMBERS)
+    },
+    socialGroupIds: csv(env.STEWIE_SOCIAL_GROUP_IDS || DEFAULTS.socialGroupIds),
     persona: env.STEWIE_PERSONA || '',
-  personaId: env.STEWIE_PERSONA_ID || 'stewie',
-  timezone: env.STEWIE_TIMEZONE || 'Africa/Lusaka',
+    personaId: env.STEWIE_PERSONA_ID || 'alex',
+    timezone: env.STEWIE_TIMEZONE || 'Africa/Johannesburg',
     groupMode: env.STEWIE_GROUP_MODE || DEFAULTS.groupMode,
     dmMode: env.STEWIE_DM_MODE || DEFAULTS.dmMode,
     cooldownSeconds: int(env.STEWIE_COOLDOWN_SECONDS, DEFAULTS.cooldownSeconds),
     maxRepliesPerChatPerHour: int(env.STEWIE_MAX_REPLIES_PER_CHAT_PER_HOUR, DEFAULTS.maxRepliesPerChatPerHour),
     maxRepliesPerHour: int(env.STEWIE_MAX_REPLIES_PER_HOUR, DEFAULTS.maxRepliesPerHour),
     historySize: int(env.STEWIE_HISTORY_SIZE, DEFAULTS.historySize),
+    contextMaxChars: int(env.STEWIE_CONTEXT_MAX_CHARS, DEFAULTS.contextMaxChars),
     contextMessages: int(env.STEWIE_CONTEXT_MESSAGES, DEFAULTS.contextMessages),
     retentionDays: int(env.STEWIE_RETENTION_DAYS, DEFAULTS.retentionDays),
+    continuationWindowMs: int(env.STEWIE_CONTINUATION_WINDOW_MS, DEFAULTS.continuationWindowMs),
+    maxInboxPending: int(env.STEWIE_MAX_INBOX_PENDING, DEFAULTS.maxInboxPending),
+    maxMessageAttempts: int(env.STEWIE_MAX_MESSAGE_ATTEMPTS, DEFAULTS.maxMessageAttempts),
     responseProbability: Number(env.STEWIE_RESPONSE_PROBABILITY ?? DEFAULTS.responseProbability),
     requestTimeoutMs: int(env.STEWIE_REQUEST_TIMEOUT_MS, DEFAULTS.requestTimeoutMs),
     evolutionTimeoutMs: int(env.STEWIE_EVOLUTION_TIMEOUT_MS, DEFAULTS.evolutionTimeoutMs),
@@ -64,6 +84,7 @@ function buildConfig(env = process.env) {
     sendBackoffMs: int(env.STEWIE_SEND_BACKOFF_MS, DEFAULTS.sendBackoffMs),
     maxReplyChars: int(env.STEWIE_MAX_REPLY_CHARS, DEFAULTS.maxReplyChars),
     stateFile: env.STEWIE_STATE_FILE || 'data/state.json',
+    uploadDir: env.STEWIE_UPLOAD_DIR || 'data/uploads',
     internalGroupIds: env.STEWIE_INTERNAL_GROUP_IDS || '',
     identityMode: env.STEWIE_IDENTITY_MODE || 'persona',
     knowledgeFile: env.STEWIE_KNOWLEDGE_FILE || 'knowledge/safai.json',

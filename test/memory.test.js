@@ -77,25 +77,62 @@ test('history retention uses ingestion time, not the sender clock', () => {
   assert.equal(history[0].sourceTs, stale);
 });
 
-test('changing the persona clears our own prior replies but keeps the chat context', () => {
+test('duplicate message ids are not recorded twice within a chat', () => {
+  const memory = createMemory({ file: tempFile() });
+  memory.record('chat', { role: 'user', messageId: 'm1', text: 'hello', senderId: '1@s.whatsapp.net' }, 'group');
+  memory.record('chat', { role: 'user', messageId: 'm1', text: 'hello again', senderId: '1@s.whatsapp.net' }, 'group');
+  assert.equal(memory.history('chat', 20, 'group').length, 1);
+  assert.equal(memory.history('chat', 20, 'group')[0].text, 'hello');
+});
+
+test('same-sender continuation state survives reload without mixing participants', () => {
+  const file = tempFile();
+  const memory = createMemory({ file, now: () => 10_000 });
+  memory.record('group', { role: 'assistant', text: 'Caesar was a Roman leader. How did he die?', replyToSenderIds: ['1@s.whatsapp.net'] }, 'group');
+  const reloaded = createMemory({ file, now: () => 10_500 });
+  assert.equal(reloaded.hasActiveConversation('group', ['1@s.whatsapp.net'], 60_000, 'group'), true);
+  assert.equal(reloaded.hasActiveConversation('group', ['2@s.whatsapp.net'], 60_000, 'group'), false);
+});
+
+test('accepted inbox work is durable and recoverable after a restart', () => {
+  const file = tempFile();
+  const message = { chatId: 'group', messageId: 'm1', text: 'test' };
+  const first = createMemory({ file, now: () => 10_000 });
+  assert.equal(first.acceptMessage('key-1', message).accepted, true);
+  assert.equal(first.acceptMessage('key-1', message).duplicate, true);
+
+  const restarted = createMemory({ file, now: () => 11_000 });
+  assert.equal(restarted.pendingMessages()[0].status, 'RECEIVED');
+  assert.equal(restarted.claimMessage('key-1').status, 'PROCESSING');
+  restarted.storeResponse('key-1', { replyText: 'answer', meta: { mandatory: true } });
+
+  const afterGeneration = createMemory({ file, now: () => 12_000 });
+  assert.equal(afterGeneration.pendingMessages()[0].status, 'RESPONSE_GENERATED');
+  assert.equal(afterGeneration.pendingMessages()[0].replyText, 'answer');
+  afterGeneration.completeMessage('key-1', 'SENT');
+  assert.equal(afterGeneration.isProcessed('key-1'), true);
+  assert.equal(afterGeneration.inboxMessage('key-1'), null);
+});
+
+test('changing the persona preserves the full conversation history', () => {
   const memory = createMemory({ file: tempFile() });
   memory.record('chat', { role: 'user', text: 'hi', ts: Date.now() });
   memory.record('chat', { role: 'assistant', text: 'old voice reply', ts: Date.now() });
   memory.record('chat', { role: 'user', text: 'more', ts: Date.now() });
   memory.updateSettings('chat', { persona: 'stewie-griffin' });
   const history = memory.history('chat');
-  assert.equal(history.length, 2);
-  assert.ok(history.every(entry => entry.role === 'user'));
+  assert.equal(history.length, 3);
+  assert.equal(history[1].text, 'old voice reply');
 });
 
-test('a persona change clears the old voice from the stored replies', () => {
+test('a persona change is recorded without deleting earlier replies', () => {
   const memory = createMemory({ file: tempFile() });
   memory.record('chat', { role: 'user', text: 'hi', ts: Date.now() });
   memory.record('chat', { role: 'assistant', text: 'old voice', ts: Date.now() });
   assert.equal(memory.applyPersona('chat', 'hitch'), true);
   const history = memory.history('chat');
-  assert.equal(history.length, 1);
-  assert.equal(history[0].role, 'user');
+  assert.equal(history.length, 2);
+  assert.equal(history[1].text, 'old voice');
   assert.equal(memory.applyPersona('chat', 'hitch'), false);
 });
 
