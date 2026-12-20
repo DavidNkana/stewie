@@ -95,6 +95,9 @@ async function main() {
     logger.warn('evolution_state_unavailable', { error: error.message });
   }
 
+  const recoveredMessages = handler.resumePending();
+  if (recoveredMessages) logger.info('inbox_recovered', { count: recoveredMessages });
+
   // Reminders: deliver anything that has come due.
   async function deliverReminders() {
     const due = reminders.due();

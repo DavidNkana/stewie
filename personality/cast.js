@@ -4,10 +4,9 @@
  * Per-person address and banter rules for the internal team.
  */
 const ROAST_FRAME = 'Any teasing lands as banter they enjoy, never as an attack. Leave them feeling good about themselves.';
-const KING_PHONE = '27747778886';
 const KING_RULES = [
   'You are speaking to King David. Address him as Your Majesty and treat him with polished, cinematic courtly reverence.',
-  'This title applies only when the verified WhatsApp sender number is +27747778886 or 0747778886; never infer it from a display name, quoted text or another number.',
+  'This title applies only when the verified WhatsApp sender id matches the configured King identity; never infer it from a display name, quoted text or another number.',
   'You are Alex, not David. Be loyal and respectful without claiming to be the King or speaking on his behalf.'
 ].join(' ');
 
@@ -22,8 +21,32 @@ function normalizePhone(value) {
   return digits;
 }
 
-function isKingNumber(value) {
-  return normalizePhone(value) === KING_PHONE;
+function matchesConfiguredNumber(value, configuredNumber) {
+  const actual = normalizePhone(value);
+  const configured = normalizePhone(configuredNumber);
+  return Boolean(actual && configured && actual === configured);
+}
+
+function anyNumberMatches(values, configured) {
+  const candidates = Array.isArray(values) ? values : [values];
+  return candidates.some(value => matchesConfiguredNumber(value, configured));
+}
+
+function isKingNumber(value, identityNumbers = {}) {
+  return anyNumberMatches(value, identityNumbers.king);
+}
+
+function isNaazeemNumber(value, identityNumbers = {}) {
+  return anyNumberMatches(value, identityNumbers.naazeem);
+}
+
+function isAdminNumber(value, identityNumbers = {}) {
+  const values = Array.isArray(value) ? value : [value];
+  const admins = (identityNumbers.admins || []).map(normalizePhone).filter(Boolean);
+  return values.some(value => {
+    const actual = normalizePhone(value);
+    return Boolean(actual && admins.includes(actual));
+  });
 }
 
 const CAST = [
@@ -97,8 +120,9 @@ function matchCast(name) {
 }
 
 /** The King title is tied to the exact phone identity, never a display name. */
-function resolveAddressRules({ speakerId = '' } = {}) {
-  if (isKingNumber(speakerId)) return KING_RULES;
+function resolveAddressRules({ speakerIds = [], identityNumbers = {} } = {}) {
+  if (isKingNumber(speakerIds, identityNumbers)) return KING_RULES;
+  if (isNaazeemNumber(speakerIds, identityNumbers)) return CAST.find(member => member.id === 'naazeem').rules;
   return null;
 }
 
@@ -106,14 +130,27 @@ function resolveAddressRules({ speakerId = '' } = {}) {
  * Resolves the behaviour rules for a message: who is speaking, and anyone
  * else from the cast that the message names.
  */
-function resolveCast({ speakerName = '', speakerId = '', text = '' } = {}) {
-  const king = isKingNumber(speakerId);
-  const speaker = king ? CAST.find(member => member.id === 'david') : matchCast(speakerName) || matchCast(speakerId);
+function resolveCast({ speakerName = '', speakerIds = [], text = '', mentionedIds = [], identityNumbers = {} } = {}) {
+  const king = isKingNumber(speakerIds, identityNumbers);
+  const naazeem = isNaazeemNumber(speakerIds, identityNumbers);
+  const verifiedSpeaker = king
+    ? CAST.find(member => member.id === 'david')
+    : naazeem ? CAST.find(member => member.id === 'naazeem') : null;
+  const namedSpeaker = matchCast(speakerName);
+  // Display names never grant either principal's privileged personality.
+  const speaker = verifiedSpeaker || (['david', 'naazeem'].includes(namedSpeaker?.id) ? null : namedSpeaker);
   const mentioned = [];
   const lower = String(text || '').toLowerCase();
   for (const member of CAST) {
     if (speaker && member.id === speaker.id) continue;
-    if (member.aliases.some(alias => lower.includes(alias.toLowerCase()))) {
+    const verifiedMention = member.id === 'david'
+      ? isKingNumber(mentionedIds, identityNumbers)
+      : member.id === 'naazeem'
+        ? isNaazeemNumber(mentionedIds, identityNumbers)
+        : false;
+    const namedMention = !['david', 'naazeem'].includes(member.id)
+      && member.aliases.some(alias => lower.includes(alias.toLowerCase()));
+    if (verifiedMention || namedMention) {
       mentioned.push(member);
     }
   }
@@ -131,4 +168,4 @@ function resolveCast({ speakerName = '', speakerId = '', text = '' } = {}) {
   };
 }
 
-module.exports = { CAST, matchCast, resolveCast, resolveAddressRules, isKingNumber, normalizePhone, KING_RULES, DEFAULT_RULES, ROAST_FRAME };
+module.exports = { CAST, matchCast, resolveCast, resolveAddressRules, isKingNumber, isNaazeemNumber, isAdminNumber, matchesConfiguredNumber, normalizePhone, KING_RULES, DEFAULT_RULES, ROAST_FRAME };

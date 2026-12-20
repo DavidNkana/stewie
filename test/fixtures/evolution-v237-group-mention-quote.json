@@ -1,0 +1,29 @@
+{
+  "event": "MESSAGES_UPSERT",
+  "instance": "stewie",
+  "data": {
+    "key": {
+      "remoteJid": "120363000000000000@g.us",
+      "fromMe": false,
+      "id": "fixture-group-message-1",
+      "participant": "15550000001@s.whatsapp.net",
+      "participantAlt": "15550000001@lid",
+      "addressingMode": "lid"
+    },
+    "pushName": "Fixture Participant",
+    "messageTimestamp": 1793790334,
+    "instanceId": "fixture-instance-id",
+    "messageType": "conversation",
+    "message": {
+      "conversation": "How did he die?"
+    },
+    "contextInfo": {
+      "mentionedJid": ["15550000002@s.whatsapp.net"],
+      "stanzaId": "fixture-alex-message",
+      "participant": "15550000002@s.whatsapp.net",
+      "quotedMessage": {
+        "conversation": "Julius Caesar was assassinated."
+      }
+    }
+  }
+}

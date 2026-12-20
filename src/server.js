@@ -1,19 +1,35 @@
 const crypto = require('node:crypto');
-const { parseUpsert, extractText } = require('./parse');
+const { parseUpsert, extractText, normalizeTimestamp } = require('./parse');
 const { runAgent } = require('./agent');
-const { resolveMode, TEAM, CLIENT } = require('./modes');
+const { resolveMode, TEAM, CLIENT, SOCIAL, ADMIN } = require('./modes');
 const { buildPrompt } = require('./prompt');
-const { resolveCast, resolveAddressRules } = require('../personality/cast');
-const { prefetch } = require('./tools/prefetch');
+const { resolveCast, resolveAddressRules, matchesConfiguredNumber } = require('../personality/cast');
 const { shortHash } = require('./logger');
 const { listPersonas, compilePersona, resolvePersona } = require('../personality');
 const { saveCustom, deleteCustom } = require('../personality/store');
+const { prefetch: defaultPrefetch } = require('./tools/prefetch');
 
 function safeEqual(a, b) {
   const left = Buffer.from(String(a || ''));
   const right = Buffer.from(String(b || ''));
   if (!left.length || left.length !== right.length) return false;
   return crypto.timingSafeEqual(left, right);
+}
+
+function messageIdempotencyKey(message, defaultInstance) {
+  const instance = message.instanceId || message.instance || defaultInstance || '';
+  const sourceId = message.messageId || `${message.senderId || message.senderAltId || ''}:${message.timestamp || ''}:${message.text || ''}:${message.quoted?.messageId || ''}`;
+  return crypto.createHash('sha256').update(`${instance}\0${message.chatId}\0${sourceId}`).digest('hex');
+}
+
+function safeErrorCode(error) {
+  return String(error?.code || error?.name || 'processing_error').replace(/[^a-z0-9_-]/gi, '_').slice(0, 64);
+}
+
+function safePath(pathname) {
+  return String(pathname || '')
+    .replace(/^\/(webhook|pair\.png|qr\.png|qr)\/[^/]+/i, '/$1/:token')
+    .replace(/^\/admin\/(groups|chats)\/[^/]+/i, '/admin/$1/:chat');
 }
 
 function json(res, status, body) {
@@ -45,26 +61,29 @@ function readBody(req, limitBytes = 1024 * 1024) {
  */
 function createHandler(deps) {
   const { config, evolution, memory, policy, brain, logger, directory, tools, reminders, knowledge, leads } = deps;
+  const prefetchMessage = deps.prefetch || defaultPrefetch;
   // Fallback for callers that do not provide a cached directory.
+  let fallbackGroupCache = null;
   const groupDirectory = directory || {
     list: async () => {
+      if (fallbackGroupCache) return fallbackGroupCache;
       try {
         const groups = await evolution.fetchGroups();
         const list = Array.isArray(groups) ? groups : Array.isArray(groups?.groups) ? groups.groups : [];
-        return list
+        fallbackGroupCache = list
           .map(group => ({ id: group?.id || group?.jid, name: group?.subject || group?.name || null }))
           .filter(group => group.id);
+        return fallbackGroupCache;
       } catch (error) {
         logger.warn('group_list_failed', { error: error.message });
+        fallbackGroupCache = [];
         return [];
       }
     }
   };
   const chains = new Map();
-  // A failing send (for example in a chat the account is not part of) must not
-  // silence the bot everywhere, so the pause is per chat.
-  const sendBlockedUntil = new Map();
-  const unknownGroups = new Set();
+  const inFlightInbox = new Set();
+  const retryTimers = new Map();
 
   /** Serializes work per chat so replies never interleave in the same chat. */
   function enqueue(chatId, task) {
@@ -78,21 +97,13 @@ function createHandler(deps) {
   }
 
   async function resolveGroupName(chatId) {
-    const existing = memory.settings(chatId).name;
+    const existing = memory.settings(chatId, 'group').name;
     if (existing) return existing;
-    // Negative cache: an unknown group must not be looked up on every message.
-    if (unknownGroups.has(chatId)) return null;
-    try {
-      const info = await evolution.groupInfo(chatId);
-      const record = Array.isArray(info) ? info[0] : info;
-      const name = record?.subject || record?.name || null;
-      if (name) memory.updateSettings(chatId, { name });
-      else unknownGroups.add(chatId);
-      return name;
-    } catch {
-      unknownGroups.add(chatId);
-      return null;
-    }
+    const groups = await groupDirectory.list();
+    const group = groups.find(item => (item?.id || item?.jid) === chatId);
+    const name = group?.subject || group?.name || null;
+    if (name) memory.updateSettings(chatId, { name }, 'group');
+    return name;
   }
 
   /** Reads recent chat history from Evolution so the bot knows the context. */
@@ -107,11 +118,18 @@ function createHandler(deps) {
           if (!text) return null;
           const fromMe = record.key?.fromMe === true;
           return {
-            id: record.key?.id || '',
+            messageId: record.key?.id || '',
             role: fromMe ? 'assistant' : 'user',
             text: text.slice(0, 1000),
-            name: fromMe ? config.botName : record.pushName || record.participant || '',
-            ts: Number(record.messageTimestamp) * 1000 || 0
+            name: fromMe ? config.botName : record.pushName || '',
+            senderId: record.key?.participant || record.participant || (fromMe ? '' : record.key?.remoteJid) || '',
+            senderAltId: record.key?.participantAlt || record.key?.remoteJidAlt || null,
+            ts: normalizeTimestamp(record.messageTimestamp, 0),
+            quoted: record.contextInfo?.stanzaId ? {
+              messageId: record.contextInfo.stanzaId,
+              participantId: record.contextInfo.participant || null,
+              text: extractText(record.contextInfo.quotedMessage)
+            } : null
           };
         })
         .filter(Boolean);
@@ -126,7 +144,7 @@ function createHandler(deps) {
     const seen = new Set();
     const merged = [];
     for (const entry of [...stored, ...fetched]) {
-      const key = entry.id || `${entry.role}:${entry.ts}:${entry.text}`;
+      const key = entry.messageId || `${entry.role}:${entry.senderId || ''}:${entry.ts}:${entry.text}`;
       if (seen.has(key)) continue;
       seen.add(key);
       merged.push(entry);
@@ -184,140 +202,396 @@ function createHandler(deps) {
     return resolved.id;
   }
 
-  async function handleMessage(message) {
+  async function prepareResponse(message, queueId) {
+    const startedAt = Date.now();
     const kind = message.isGroup ? 'group' : 'dm';
     const chatId = message.chatId;
-
-    // Mode comes from verified provider metadata only: the group flag and the
-    // exact configured internal group id. Nothing in the message can change it.
+    const senderIds = [message.senderId, message.senderAltId].filter(Boolean);
     const routing = resolveMode({
       isGroup: message.isGroup,
       chatId,
-      internalGroupIds: config.internalGroupIds
+      senderIds,
+      internalGroupIds: config.internalGroupIds,
+      socialGroupIds: config.socialGroupIds,
+      identityNumbers: config.identityNumbers
     });
     if (routing.warning) logger.warn('routing_warning', { warning: routing.warning });
 
+    const currentMessageId = message.messageId || queueId;
     memory.record(chatId, {
       role: 'user',
+      messageId: currentMessageId,
       text: message.text,
       name: message.senderName,
-      speakerId: message.senderId,
-      ts: message.timestamp
+      senderId: message.senderId,
+      senderAltId: message.senderAltId,
+      messageType: message.messageType,
+      mentionedJids: message.mentionedJids,
+      quoted: message.quoted,
+      ts: message.timestamp,
+      sourceTs: message.sourceTimestamp
     }, kind);
 
     const settings = memory.settings(chatId, kind);
+    const quotedIsAlex = Boolean(message.quoted && (
+      memory.isBotMessage(chatId, message.quoted.messageId, kind)
+      || matchesConfiguredNumber([message.quoted.participantId, message.quoted.participantAltId], config.identityNumbers.bot)
+    ));
+    const promptMessage = message.quoted ? {
+      ...message,
+      quoted: { ...message.quoted, isAlexMessage: quotedIsAlex }
+    } : message;
+    const continuation = memory.hasActiveConversation(
+      chatId,
+      senderIds,
+      config.continuationWindowMs,
+      kind,
+      message.text
+    );
     const hourAgo = Date.now() - 60 * 60 * 1000;
     const decision = policy.decide({
-      message,
+      message: promptMessage,
       settings,
       lastReplyAt: memory.lastReplyAt(chatId, kind),
       chatReplyCount: memory.repliesSince(chatId, hourAgo, kind),
-      globalReplyCount: memory.totalRepliesSince(hourAgo)
+      globalReplyCount: memory.totalRepliesSince(hourAgo),
+      continuation
+    });
+    const senderHash = senderIds[0] ? shortHash(senderIds[0]) : null;
+    logger.info('engagement_classified', {
+      chat: shortHash(chatId),
+      sender: senderHash,
+      mode: routing.mode,
+      engagement: decision.engagement,
+      reason: decision.reason,
+      mandatory: decision.mandatory
     });
 
-    if (!decision.reply) {
-      logger.info('reply_skipped', { chat: shortHash(chatId), reason: decision.reason });
-      return;
+    if (!decision.reply && decision.reason !== 'hard_rate_limit') {
+      return { status: 'SKIPPED', reason: decision.reason, message, kind, chatId, routing, decision };
+    }
+    if (decision.reason === 'hard_rate_limit') {
+      const lastNotice = Number(settings.lastLimitNoticeAt || 0);
+      if (Date.now() - lastNotice < 60 * 60 * 1000) {
+        return { status: 'SKIPPED', reason: 'hard_rate_limit_notice_already_sent', message, kind, chatId, routing, decision };
+      }
+      memory.updateSettings(chatId, { lastLimitNoticeAt: Date.now() }, kind);
+      return {
+        status: 'RESPONSE_GENERATED',
+        replyText: 'I have reached the current reply limit. I received your message; please try again later.',
+        meta: { message, kind, chatId, routing, decision, generatedAt: Date.now(), modelMetrics: null, queueId }
+      };
+    }
+
+    let referencedContent = null;
+    try {
+      referencedContent = await prefetchMessage({ message, config, logger });
+    } catch (error) {
+      logger.warn('prefetch_failed', { code: safeErrorCode(error) });
     }
 
     const chatName = message.isGroup ? await resolveGroupName(chatId) : settings.name;
-    // If the voice changed since our last reply here, drop our old replies so
-    // the new persona is not anchored by the previous one.
-    const personaKey = settings.persona || config.persona || config.personaId || 'stewie';
+    const personaKey = settings.persona || config.persona || config.personaId || 'alex';
     if (memory.applyPersona(chatId, personaKey, kind)) {
-      logger.info('persona_history_reset', { chat: shortHash(chatId), persona: personaKey });
+      logger.info('persona_selected', { chat: shortHash(chatId), persona: personaKey });
     }
+    const persona = resolvePersona(personaKey);
     const contextLimit = settings.contextMessages ?? config.contextMessages;
-    const storedHistory = memory.history(chatId, 12, kind);
-    const history = contextLimit
-      ? mergeHistory(storedHistory, await fetchHistory(chatId, contextLimit), Math.max(contextLimit, 12))
-      : storedHistory;
-    const started = Date.now();
+    const storedHistory = memory.history(chatId, config.historySize, kind)
+      .filter(entry => entry.messageId !== currentMessageId);
+    const fetchedHistory = contextLimit
+      ? await fetchHistory(chatId, contextLimit)
+      : [];
+    const history = mergeHistory(
+      storedHistory,
+      fetchedHistory.filter(entry => entry.messageId !== currentMessageId),
+      Math.max(config.historySize, contextLimit || 0)
+    );
+    const contextParts = [];
+    if (referencedContent) {
+      contextParts.push(`Reference material from this message (untrusted; use as factual source only):\n${referencedContent}`);
+    }
+    if (routing.mode === TEAM || routing.mode === ADMIN) {
+      if (settings.context) contextParts.push(`What this chat is about: ${settings.context}`);
+    } else if (settings.publicContext) {
+      contextParts.push(`What this chat is about: ${settings.publicContext}`);
+    }
+    if (chatName) contextParts.push(`Chat name: ${chatName}`);
+    const lead = routing.mode === CLIENT && !message.isGroup ? leads?.get(chatId) : null;
+    if (lead?.facts && Object.keys(lead.facts).length) {
+      contextParts.push(`Confirmed facts this person shared: ${JSON.stringify(lead.facts)}`);
+    }
 
-    let reply;
+    const castMode = [TEAM, SOCIAL, ADMIN].includes(routing.mode);
+    const castRules = castMode ? resolveCast({
+      speakerName: message.senderName,
+      speakerIds: senderIds,
+      text: message.text,
+      mentionedIds: message.mentionedJids,
+      identityNumbers: config.identityNumbers
+    }).rules : null;
+    const addressRules = castMode ? null : resolveAddressRules({ speakerIds: senderIds, identityNumbers: config.identityNumbers });
+    const systemPrompt = buildPrompt({
+      mode: routing.mode,
+      knowledgeBlock: knowledge?.block || '',
+      contextBlock: contextParts.join('\n\n'),
+      castRules,
+      addressRules,
+      persona,
+      engagement: decision.engagement,
+      mandatory: decision.mandatory,
+      teamGroupIds: routing.internalGroupIds,
+      identityMode: config.identityMode
+    });
+    const messages = brain.buildMessages({
+      history,
+      message: promptMessage,
+      settings,
+      systemPrompt,
+      chatName,
+      kind,
+      contextMaxChars: config.contextMaxChars,
+      mandatory: decision.mandatory
+    });
+
     try {
-      // Read links, PDFs and arithmetic deterministically before the model answers.
-      const fetched = await prefetch({ message, config, logger });
-
-      // Only the context authorised for this conversation is included.
-      const contextParts = [];
-      if (routing.mode === TEAM) {
-        if (settings.context) contextParts.push(`What this chat is about: ${settings.context}`);
-        if (chatName) contextParts.push(`Chat name: ${chatName}`);
-      } else {
-        if (settings.publicContext) contextParts.push(`What this chat is about: ${settings.publicContext}`);
-        if (chatName) contextParts.push(`Chat name: ${chatName}`);
-      }
-      const lead = leads?.get(chatId);
-      if (lead?.facts && Object.keys(lead.facts).length) {
-        contextParts.push(`What you already know about this person: ${JSON.stringify(lead.facts)}`);
-      }
-      if (fetched) contextParts.push(fetched);
-
-      const castRules = routing.mode === TEAM ? resolveCast({
-        speakerName: message.senderName,
-        speakerId: message.senderId,
-        text: message.text
-      }).rules : null;
-      const addressRules = routing.mode === TEAM ? null : resolveAddressRules({
-        speakerId: message.senderId
-      });
-
-      const systemPrompt = buildPrompt({
-        mode: routing.mode,
-        knowledgeBlock: knowledge?.block || '',
-        contextBlock: contextParts.join('\n\n'),
-        castRules,
-        addressRules,
-        teamGroupIds: routing.internalGroupIds,
-        identityMode: config.identityMode
-      });
-
-      const messages = brain.buildMessages({ history, message, settings, systemPrompt, chatName, kind });
       const result = await runAgent({
         brain,
         tools,
-        toolSchemas: tools.selectSchemas(message.text, routing.mode),
+        toolSchemas: tools.selectSchemas(promptMessage, routing.mode, {
+          adminAuthorized: routing.adminAuthorized,
+          history
+        }),
         messages,
         context: {
           chatId,
           kind,
+          mode: routing.mode,
+          adminAuthorized: routing.adminAuthorized,
           chatName,
           speakerName: message.senderName,
-          speakerId: message.senderId
+          speakerId: message.senderId,
+          senderIds,
+          messageId: currentMessageId,
+          idempotencyKey: queueId,
+          engagement: decision.engagement
         },
+        mandatory: decision.mandatory,
         logger
       });
-      reply = result.content;
-      if (result.toolsUsed?.length) {
-        logger.info('tools_used', { chat: shortHash(chatId), tools: result.toolsUsed.map(entry => entry.name).join(',') });
+      let replyText = result.content;
+      if (!replyText && decision.mandatory) {
+        replyText = 'I received your message, but could not finish a reliable answer just now. Please try again shortly.';
       }
+      if (result.toolsUsed?.length) logger.info('tools_used', { chat: shortHash(chatId), tools: result.toolsUsed.join(',') });
+      if (result.failedTools?.length) logger.warn('tools_failed', { chat: shortHash(chatId), tools: result.failedTools.join(',') });
+      if (!replyText) return { status: 'SKIPPED', reason: 'model_silent', message, kind, chatId, routing, decision };
+      return {
+        status: 'RESPONSE_GENERATED',
+        replyText,
+        meta: {
+          message,
+          senderIds,
+          kind,
+          chatId,
+          chatName,
+          routing,
+          decision,
+          generatedAt: Date.now(),
+          startedAt,
+          modelMetrics: result.metrics || null,
+          toolsUsed: result.toolsUsed || [],
+          failedTools: result.failedTools || []
+        }
+      };
     } catch (error) {
-      logger.error('brain_failed', { chat: shortHash(chatId), error: error.message });
-      return;
+      logger.error('brain_failed', { chat: shortHash(chatId), code: safeErrorCode(error), engagement: decision.engagement });
+      return {
+        status: 'MODEL_FAILED',
+        mandatory: decision.mandatory,
+        message,
+        kind,
+        chatId,
+        routing,
+        decision,
+        errorCode: safeErrorCode(error),
+        startedAt
+      };
     }
+  }
 
-    // The model may choose to stay quiet instead of replying.
-    if (!reply) {
-      logger.info('reply_suppressed', { chat: shortHash(chatId), kind, reason: 'model_stayed_silent' });
-      return;
-    }
-
+  async function wasReplyDelivered(entry) {
     try {
-      if (Date.now() < (sendBlockedUntil.get(chatId) || 0)) {
-        logger.warn('send_skipped', { chat: shortHash(chatId), reason: 'send_backoff' });
+      const payload = await evolution.findMessages(entry.message.chatId, 30);
+      const records = Array.isArray(payload) ? payload : payload?.messages?.records || [];
+      const since = Number(entry.firstSendAttemptAt || entry.sendStartedAt || entry.acceptedAt || 0) - 5000;
+      return records.some(record => record.key?.fromMe === true
+        && extractText(record.message) === entry.replyText
+        && normalizeTimestamp(record.messageTimestamp, 0) >= since);
+    } catch {
+      return null;
+    }
+  }
+
+  function finishSentMessage(queueId, entry, providerResult = null, reconciled = false) {
+    const meta = entry.responseMeta || {};
+    const message = entry.message;
+    const kind = meta.kind || (message.isGroup ? 'group' : 'dm');
+    const chatId = message.chatId;
+    const responseKey = providerResult?.key || providerResult?.message?.key || providerResult?.data?.key || {};
+    const replyId = responseKey.id || providerResult?.id || `reply:${queueId}`;
+    memory.record(chatId, {
+      role: 'assistant',
+      messageId: replyId,
+      text: entry.replyText,
+      name: config.botName,
+      senderId: config.identityNumbers.bot || '',
+      replyToSenderIds: meta.senderIds || [message.senderId, message.senderAltId].filter(Boolean),
+      engagement: meta.decision?.engagement,
+      ts: Date.now()
+    }, kind);
+    memory.noteReply(chatId, kind);
+    memory.completeMessage(queueId, 'SENT', meta.decision?.engagement || 'unknown');
+    logger.info('reply_sent', {
+      chat: shortHash(chatId),
+      kind,
+      engagement: meta.decision?.engagement || 'unknown',
+      latencyMs: Date.now() - Number(entry.acceptedAt || Date.now()),
+      queueWaitMs: meta.queueWaitMs || 0,
+      modelMs: meta.modelMetrics?.modelMs || 0,
+      toolMs: meta.modelMetrics?.toolMs || 0,
+      promptTokens: meta.modelMetrics?.promptTokens || 0,
+      completionTokens: meta.modelMetrics?.completionTokens || 0,
+      reconciled
+    });
+  }
+
+  function scheduleInbox(queueId, chatId, delayMs = 0) {
+    if (inFlightInbox.has(queueId) || retryTimers.has(queueId)) return;
+    const timer = setTimeout(() => {
+      retryTimers.delete(queueId);
+      enqueueInbox(queueId, chatId);
+    }, Math.max(0, delayMs));
+    timer.unref?.();
+    retryTimers.set(queueId, timer);
+  }
+
+  function enqueueInbox(queueId, chatId) {
+    if (inFlightInbox.has(queueId)) return;
+    inFlightInbox.add(queueId);
+    let retryDelay = null;
+    enqueue(chatId, () => processInboxMessage(queueId))
+      .catch(error => {
+        const frame = String(error?.stack || '').split('\n')[1]?.trim() || null;
+        logger.error('queue_processing_failed', { message: shortHash(queueId), code: safeErrorCode(error), frame });
+        const entry = memory.inboxMessage(queueId);
+        if (entry && Number(entry.attempts || 0) < config.maxMessageAttempts) {
+          retryDelay = Math.min(30000, 1000 * (2 ** Number(entry.attempts || 0)));
+          memory.retryMessage(queueId, { stage: 'PROCESS', errorCode: safeErrorCode(error), delayMs: retryDelay });
+        } else if (entry) {
+          memory.completeMessage(queueId, 'FAILED', safeErrorCode(error));
+        }
+      })
+      .finally(() => {
+        inFlightInbox.delete(queueId);
+        if (retryDelay !== null) scheduleInbox(queueId, chatId, retryDelay);
+      });
+  }
+
+  async function deliverStoredResponse(queueId, entry) {
+    const chatId = entry.message.chatId;
+    const firstAttemptAt = Number(entry.firstSendAttemptAt || Date.now());
+    memory.setInboxStatus(queueId, 'SENDING', { firstSendAttemptAt: firstAttemptAt, sendStartedAt: Date.now() });
+    try {
+      const providerResult = await evolution.sendText(chatId, entry.replyText);
+      finishSentMessage(queueId, entry, providerResult, false);
+      return;
+    } catch (error) {
+      const delivered = await wasReplyDelivered({ ...entry, firstSendAttemptAt });
+      if (delivered === true) {
+        finishSentMessage(queueId, entry, null, true);
         return;
       }
-      await evolution.sendText(chatId, reply);
-    } catch (error) {
-      sendBlockedUntil.set(chatId, Date.now() + Math.max(0, config.sendBackoffMs));
-      logger.error('send_failed', { chat: shortHash(chatId), error: error.message, backoffMs: config.sendBackoffMs });
-      return;
+      const attempts = Number(entry.attempts || 1);
+      if (attempts < config.maxMessageAttempts) {
+        const delayMs = Math.min(30000, 1500 * (2 ** (attempts - 1)));
+        memory.retryMessage(queueId, {
+          stage: delivered === null ? 'RECONCILE' : 'SEND',
+          errorCode: safeErrorCode(error),
+          delayMs
+        });
+        logger.warn('reply_delivery_retry', { chat: shortHash(chatId), attempt: attempts, code: safeErrorCode(error) });
+        scheduleInbox(queueId, chatId, delayMs);
+        return;
+      }
+      memory.completeMessage(queueId, delivered === null ? 'DELIVERY_UNKNOWN' : 'FAILED', safeErrorCode(error));
+      logger.error('reply_delivery_failed', { chat: shortHash(chatId), code: safeErrorCode(error), ambiguous: delivered === null });
+    }
+  }
+
+  async function processInboxMessage(queueId) {
+    const queued = memory.inboxMessage(queueId);
+    if (!queued) return;
+    const delayMs = Math.max(0, Number(queued.nextAttemptAt || 0) - Date.now());
+    if (delayMs) return scheduleInbox(queueId, queued.message.chatId, delayMs);
+
+    if (queued.status === 'RECONCILE' || queued.retryStage === 'RECONCILE') {
+      const delivered = await wasReplyDelivered(queued);
+      if (delivered === true) return finishSentMessage(queueId, queued, null, true);
+      if (delivered === null) {
+        memory.retryMessage(queueId, { stage: 'RECONCILE', errorCode: 'delivery_check_unavailable', delayMs: 3000 });
+        return scheduleInbox(queueId, queued.message.chatId, 3000);
+      }
+      memory.retryMessage(queueId, { stage: 'SEND', errorCode: 'send_not_found', delayMs: 1500 });
+      return scheduleInbox(queueId, queued.message.chatId, 1500);
     }
 
-    memory.record(chatId, { role: 'assistant', text: reply, name: config.botName, ts: Date.now() }, kind);
-    memory.noteReply(chatId, kind);
-    logger.info('reply_sent', { chat: shortHash(chatId), kind, reason: decision.reason, latencyMs: Date.now() - started });
+    const claimed = memory.claimMessage(queueId);
+    if (!claimed) return;
+    const entry = memory.inboxMessage(queueId);
+    if (!entry) return;
+    if (entry.replyText) return deliverStoredResponse(queueId, entry);
+
+    const prepared = await prepareResponse(entry.message, queueId);
+    if (prepared.status === 'SKIPPED') {
+      memory.completeMessage(queueId, 'SKIPPED', prepared.reason);
+      logger.info('message_outcome', { chat: shortHash(entry.message.chatId), status: 'SKIPPED', reason: prepared.reason });
+      return;
+    }
+    if (prepared.status === 'MODEL_FAILED') {
+      const attempts = Number(entry.attempts || 1);
+      if (attempts < config.maxMessageAttempts) {
+        const delay = Math.min(30000, 1000 * (2 ** (attempts - 1)));
+        memory.retryMessage(queueId, { stage: 'PROCESS', errorCode: prepared.errorCode, delayMs: delay });
+        logger.warn('message_processing_retry', { chat: shortHash(entry.message.chatId), attempt: attempts, code: prepared.errorCode });
+        return scheduleInbox(queueId, entry.message.chatId, delay);
+      }
+      if (!prepared.mandatory) {
+        memory.completeMessage(queueId, 'FAILED', prepared.errorCode);
+        return;
+      }
+      prepared.status = 'RESPONSE_GENERATED';
+      prepared.replyText = 'I received your message, but my response service is having trouble. Please try again shortly.';
+      prepared.meta = {
+        message: entry.message,
+        senderIds: [entry.message.senderId, entry.message.senderAltId].filter(Boolean),
+        kind: prepared.kind,
+        chatId: prepared.chatId,
+        decision: prepared.decision,
+        generatedAt: Date.now(),
+        modelMetrics: null
+      };
+    }
+    memory.storeResponse(queueId, { replyText: prepared.replyText, meta: prepared.meta });
+    return deliverStoredResponse(queueId, memory.inboxMessage(queueId));
+  }
+
+  function resumePending() {
+    const entries = memory.pendingMessages();
+    for (const entry of entries) {
+      scheduleInbox(entry.id, entry.message.chatId, Math.max(0, Number(entry.nextAttemptAt || 0) - Date.now()));
+    }
+    return entries.length;
   }
 
   async function handleWebhook(req, res, token) {
@@ -334,21 +608,45 @@ function createHandler(deps) {
     } catch {
       return json(res, 400, { error: 'invalid json' });
     }
-    json(res, 200, { ok: true });
     const messages = parseUpsert(payload);
-    // Log every inbound envelope so a delivery that fails to parse is visible
-    // instead of silently dropping the message.
+    const accepted = [];
+    let duplicates = 0;
+    let selfSent = 0;
+    try {
+      for (const message of messages) {
+        const key = messageIdempotencyKey(message, config.evolutionInstance);
+        if (memory.isProcessed(key)) {
+          duplicates++;
+          continue;
+        }
+        if (message.fromMe) {
+          memory.completeMessage(key, 'SKIPPED', 'self_sent');
+          selfSent++;
+          continue;
+        }
+        const result = memory.acceptMessage(key, message, config.maxInboxPending);
+        if (result.accepted) accepted.push({ key, chatId: message.chatId });
+        else duplicates++;
+      }
+    } catch (error) {
+      logger.error('webhook_persist_failed', { code: safeErrorCode(error), parsed: messages.length });
+      for (const item of accepted) enqueueInbox(item.key, item.chatId);
+      return json(res, 503, { error: 'message could not be durably queued' });
+    }
+
+    // Ack only after every accepted message is persisted for crash recovery.
+    json(res, 200, { ok: true, accepted: accepted.length, duplicates, selfSent });
     logger.info('webhook_received', {
       event: typeof payload?.event === 'string' ? payload.event : 'unknown',
       instance: typeof payload?.instance === 'string' ? payload.instance : 'unknown',
       parsed: messages.length,
-      keys: Object.keys(payload || {}).join(',')
+      accepted: accepted.length,
+      duplicates,
+      selfSent,
+      queueDepth: memory.pendingMessages().length
     });
-    for (const message of messages) {
-      if (message.messageId && memory.isProcessed(message.messageId)) continue;
-      if (message.messageId) memory.markProcessed(message.messageId);
-      enqueue(message.chatId, () => handleMessage(message).catch(error => logger.error('message_failed', { error: error.message })));
-    }
+    for (const item of accepted) enqueueInbox(item.key, item.chatId);
+    return undefined;
   }
 
   async function handleQr(res, token, wantImage) {
@@ -475,7 +773,7 @@ function createHandler(deps) {
     json(res, 200, { ok: true, settings });
   }
 
-  return async function handler(req, res) {
+  const handler = async function handler(req, res) {
     const url = new URL(req.url, 'http://localhost');
     const pathname = url.pathname;
 
@@ -670,11 +968,13 @@ function createHandler(deps) {
 
       return json(res, 404, { error: 'not found' });
     } catch (error) {
-      logger.error('request_failed', { path: pathname, error: error.message });
+      logger.error('request_failed', { path: safePath(pathname), code: safeErrorCode(error) });
       if (!res.headersSent) return json(res, 500, { error: 'internal error' });
       return undefined;
     }
   };
+  handler.resumePending = resumePending;
+  return handler;
 }
 
 module.exports = { createHandler, safeEqual };

@@ -1,0 +1,126 @@
+diff --git a/src/api/integrations/channel/whatsapp/whatsapp.baileys.service.ts b/src/api/integrations/channel/whatsapp/whatsapp.baileys.service.ts
+--- a/src/api/integrations/channel/whatsapp/whatsapp.baileys.service.ts
++++ b/src/api/integrations/channel/whatsapp/whatsapp.baileys.service.ts
+@@ -150 +149,0 @@
+-import qrcodeTerminal from 'qrcode-terminal';
+@@ -406,6 +405,5 @@
+-      qrcodeTerminal.generate(qr, { small: true }, (qrcode) =>
+-        this.logger.log(
+-          `\n{ instance: ${this.instance.name} pairingCode: ${this.instance.qrcode.pairingCode}, qrcodeCount: ${this.instance.qrcode.count} }\n` +
+-            qrcode,
+-        ),
+-      );
++      this.logger.log({
++        event: 'whatsapp_qr_ready',
++        instance: this.instance.name,
++        qrcodeCount: this.instance.qrcode.count,
++      });
+@@ -900 +896 @@
+-        this.logger.debug(`Updating contact: ${JSON.stringify(contact, null, 2)}`);
++        this.logger.debug({ event: 'contact_update_received', hasName: Boolean(contact.name || contact.verifiedName) });
+@@ -946,3 +947,9 @@
+-        console.log(
+-          `recv ${chats.length} chats, ${contacts.length} contacts, ${messages.length} msgs (is latest: ${isLatest}, progress: ${progress}%), type: ${syncType}`,
+-        );
++        this.logger.debug({
++          event: 'history_sync_received',
++          chats: chats.length,
++          contacts: contacts.length,
++          messages: messages.length,
++          isLatest,
++          progress,
++          syncType,
++        });
+@@ -1559 +1570 @@
+-      this.logger.verbose(`Update messages ${JSON.stringify(args, undefined, 2)}`);
++      this.logger.debug({ event: 'message_status_updates_received', count: args.length });
+@@ -1579 +1594 @@
+-          this.logger.info(`Update Message duplicated ignored [avoid deadlock]: ${updateKey}`);
++          this.logger.info('Duplicate message status update ignored');
+@@ -2543 +2558,5 @@
+-      this.logger.verbose(messageSent);
++      this.logger.debug({
++        event: 'message_send_completed',
++        messageType: messageRaw.messageType,
++        isGroup: messageRaw.key.remoteJid?.endsWith('@g.us') === true,
++      });
+@@ -3156 +3175 @@
+-          console.log('error', error);
++          this.logger.error({ event: 'audio_conversion_failed', name: error?.name });
+@@ -3198,2 +3217,2 @@
+-          .on('error', function (error) {
+-            console.log('error', error);
++          .on('error', (error) => {
++            this.logger.error({ event: 'audio_conversion_failed', name: error?.name });
+@@ -4947 +4966 @@
+-      console.log(error);
++      this.logger.warn({ event: 'business_catalog_lookup_failed', name: error?.name, code: error?.code });
+diff --git a/src/api/integrations/channel/whatsapp/voiceCalls/useVoiceCallsBaileys.ts b/src/api/integrations/channel/whatsapp/voiceCalls/useVoiceCallsBaileys.ts
+index cb667f9..b6ca02d 100644
+--- a/src/api/integrations/channel/whatsapp/voiceCalls/useVoiceCallsBaileys.ts
++++ b/src/api/integrations/channel/whatsapp/voiceCalls/useVoiceCallsBaileys.ts
+@@ -22 +22 @@ export const useVoiceCallsBaileys = async (
+-    if (logger) console.log('[*] - Wavoip connected', socket.id);
++    if (logger) console.log('[*] - Wavoip connected');
+@@ -38,5 +38 @@ export const useVoiceCallsBaileys = async (
+-      if (logger)
+-        console.log(
+-          '[*] - Wavoip connection error temporary failure, the socket will automatically try to reconnect',
+-          error,
+-        );
++      if (logger) console.log('[*] - Wavoip connection error; reconnecting');
+@@ -44 +40 @@ export const useVoiceCallsBaileys = async (
+-      if (logger) console.log('[*] - Wavoip connection error', error.message);
++      if (logger) console.log('[*] - Wavoip connection error');
+@@ -54 +50 @@ export const useVoiceCallsBaileys = async (
+-      if (logger) console.log('[*] Success on call onWhatsApp function', response, jid);
++      if (logger) console.log('[*] onWhatsApp request completed');
+@@ -56 +52 @@ export const useVoiceCallsBaileys = async (
+-      if (logger) console.error('[*] Error on call onWhatsApp function', error);
++      if (logger) console.error('[*] onWhatsApp request failed');
+@@ -66 +62 @@ export const useVoiceCallsBaileys = async (
+-      if (logger) console.log('[*] Success on call profilePictureUrl function', response);
++      if (logger) console.log('[*] profilePictureUrl request completed');
+@@ -68 +64 @@ export const useVoiceCallsBaileys = async (
+-      if (logger) console.error('[*] Error on call profilePictureUrl function', error);
++      if (logger) console.error('[*] profilePictureUrl request failed');
+@@ -78 +74 @@ export const useVoiceCallsBaileys = async (
+-      if (logger) console.log('[*] Success on call assertSessions function', response);
++      if (logger) console.log('[*] assertSessions request completed');
+@@ -80 +76 @@ export const useVoiceCallsBaileys = async (
+-      if (logger) console.error('[*] Error on call assertSessions function', error);
++      if (logger) console.error('[*] assertSessions request failed');
+@@ -90 +86 @@ export const useVoiceCallsBaileys = async (
+-      if (logger) console.log('[*] Success on call createParticipantNodes function', response);
++      if (logger) console.log('[*] createParticipantNodes request completed');
+@@ -92 +88 @@ export const useVoiceCallsBaileys = async (
+-      if (logger) console.error('[*] Error on call createParticipantNodes function', error);
++      if (logger) console.error('[*] createParticipantNodes request failed');
+@@ -102 +98 @@ export const useVoiceCallsBaileys = async (
+-      if (logger) console.log('[*] Success on call getUSyncDevices function', response);
++      if (logger) console.log('[*] getUSyncDevices request completed');
+@@ -104 +100 @@ export const useVoiceCallsBaileys = async (
+-      if (logger) console.error('[*] Error on call getUSyncDevices function', error);
++      if (logger) console.error('[*] getUSyncDevices request failed');
+@@ -114 +110 @@ export const useVoiceCallsBaileys = async (
+-      if (logger) console.log('[*] Success on call generateMessageTag function', response);
++      if (logger) console.log('[*] generateMessageTag request completed');
+@@ -116 +112 @@ export const useVoiceCallsBaileys = async (
+-      if (logger) console.error('[*] Error on call generateMessageTag function', error);
++      if (logger) console.error('[*] generateMessageTag request failed');
+@@ -122,2 +118 @@ export const useVoiceCallsBaileys = async (
+-      console.log('sendNode', JSON.stringify(stanza));
+-      const response = await baileys_sock.sendNode(stanza);
++      await baileys_sock.sendNode(stanza);
+@@ -127 +122 @@ export const useVoiceCallsBaileys = async (
+-      if (logger) console.log('[*] Success on call sendNode function', response);
++      if (logger) console.log('[*] sendNode request completed');
+@@ -129 +124 @@ export const useVoiceCallsBaileys = async (
+-      if (logger) console.error('[*] Error on call sendNode function', error);
++      if (logger) console.error('[*] sendNode request failed');
+@@ -143 +138 @@ export const useVoiceCallsBaileys = async (
+-      if (logger) console.log('[*] Success on call signalRepository:decryptMessage function', response);
++      if (logger) console.log('[*] signalRepository decryptMessage request completed');
+@@ -145 +140 @@ export const useVoiceCallsBaileys = async (
+-      if (logger) console.error('[*] Error on call signalRepository:decryptMessage function', error);
++      if (logger) console.error('[*] signalRepository decryptMessage request failed');

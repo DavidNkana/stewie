@@ -1,8 +1,11 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
+const { buildConfig } = require('../src/config');
 const { loadKnowledge, renderKnowledge } = require('../src/knowledge');
-const { resolveMode, TEAM, CLIENT } = require('../src/modes');
+const { resolveMode, TEAM, CLIENT, SOCIAL, ADMIN } = require('../src/modes');
 const { buildPrompt } = require('../src/prompt');
 const { createLeadStore } = require('../src/leads');
 const { createMemory } = require('../src/memory');
@@ -41,9 +44,15 @@ test('routing: any other group stays CLIENT mode', () => {
 });
 
 test('routing: a private message is CLIENT mode even from a teammate', () => {
-  const result = resolveMode({ isGroup: false, chatId: '260768479144@s.whatsapp.net', internalGroupIds: [INTERNAL_GROUP] });
-  assert.equal(result.mode, CLIENT);
-  assert.equal(result.reason, 'private_message');
+  const result = resolveMode({
+    isGroup: false,
+    chatId: '15550000004@s.whatsapp.net',
+    senderIds: ['15550000004@s.whatsapp.net'],
+    internalGroupIds: [INTERNAL_GROUP],
+    identityNumbers: { admins: ['+15550000003', '+15550000004'] }
+  });
+  assert.equal(result.mode, ADMIN);
+  assert.equal(result.adminAuthorized, true);
 });
 
 test('routing: a spoofed display name or "I am David" cannot unlock team mode', () => {
@@ -68,6 +77,44 @@ test('routing: the configured id list parses from a comma separated string', () 
   assert.equal(result.mode, CLIENT);
   const hit = resolveMode({ isGroup: true, chatId: '120363999@g.us', internalGroupIds: `${INTERNAL_GROUP}, 120363999@g.us` });
   assert.equal(hit.mode, TEAM);
+});
+
+test('routing: explicit SOCIAL ids are exact and unconfigured groups remain CLIENT', () => {
+  const social = resolveMode({
+    isGroup: true,
+    chatId: OTHER_GROUP,
+    internalGroupIds: [INTERNAL_GROUP],
+    socialGroupIds: [OTHER_GROUP]
+  });
+  assert.equal(social.mode, SOCIAL);
+  const unconfigured = resolveMode({ isGroup: true, chatId: '120363000000000001@g.us', internalGroupIds: [INTERNAL_GROUP] });
+  assert.equal(unconfigured.mode, CLIENT);
+});
+
+test('routing: application default makes every group SOCIAL, including the former internal group', () => {
+  const config = buildConfig({});
+  assert.deepEqual(config.socialGroupIds, ['*']);
+  for (const chatId of [INTERNAL_GROUP, OTHER_GROUP, '120363000000000001@g.us']) {
+    const result = resolveMode({
+      isGroup: true,
+      chatId,
+      internalGroupIds: [INTERNAL_GROUP],
+      socialGroupIds: config.socialGroupIds
+    });
+    assert.equal(result.mode, SOCIAL);
+  }
+});
+
+test('display-name claims never grant ADMIN mode', () => {
+  const result = resolveMode({
+    isGroup: false,
+    chatId: '15550000001@s.whatsapp.net',
+    senderIds: ['15550000001@s.whatsapp.net'],
+    senderName: 'David Nkana',
+    identityNumbers: { admins: ['+15550000003', '+15550000004'] }
+  });
+  assert.equal(result.mode, CLIENT);
+  assert.equal(result.adminAuthorized, false);
 });
 
 // --- knowledge and public answers --------------------------------------
@@ -154,7 +201,7 @@ test('prompt: the assistant never impersonates David in either identity mode', (
   }
 });
 
-test('prompt: transparent mode admits being AI, persona mode never mentions it', () => {
+test('prompt: both identity modes answer honestly when asked about being AI', () => {
   const transparent = buildPrompt({
     mode: CLIENT,
     knowledgeBlock: knowledgeBlock(),
@@ -173,8 +220,8 @@ test('prompt: transparent mode admits being AI, persona mode never mentions it',
     teamGroupIds: [INTERNAL_GROUP],
     identityMode: 'persona'
   });
-  assert.match(persona, /no mentions of being an AI, a bot, a model or a program/);
-  assert.doesNotMatch(persona, /say plainly that you are SAFAI's AI assistant/);
+  assert.match(persona, /If directly asked whether you are AI, answer honestly that you are SAFAI’s AI assistant/);
+  assert.doesNotMatch(persona, /Never claim to be an AI/);
 });
 
 test('prompt: the internal team always knows what the assistant is', () => {
@@ -190,11 +237,12 @@ test('prompt: the internal team always knows what the assistant is', () => {
   assert.match(prompt, /never claim to be David/);
 });
 
-test('prompt: person-specific address rules are included without changing client knowledge boundaries', () => {
-  const prompt = promptFor(CLIENT, { addressRules: 'Address Naazeem as Supreme Leader.' });
+test('prompt: person-specific address rules are applied in ADMIN mode, not client mode', () => {
+  const prompt = buildPrompt({ mode: ADMIN, knowledgeBlock: '', contextBlock: '', addressRules: 'Address Naazeem as Supreme Leader.', teamGroupIds: [] });
   assert.match(prompt, /Address Naazeem as Supreme Leader/);
-  assert.match(prompt, /never use the internal team group/);
-  assert.match(prompt, /Do not mention internal work/);
+  const clientPrompt = promptFor(CLIENT, { addressRules: 'Address Naazeem as Supreme Leader.' });
+  assert.doesNotMatch(clientPrompt, /Address Naazeem as Supreme Leader/);
+  assert.match(clientPrompt, /Do not mention internal work/);
 });
 
 test('prompt: no booking, lead or notification success may be claimed', () => {
@@ -244,9 +292,26 @@ test('leads: facts are stored per chat and only the allowed fields', () => {
   assert.equal(leads.get('chat-b'), null);
 });
 
+test('leads: expired facts are removed from persistent storage on load', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stewie-lead-retention-'));
+  const file = path.join(dir, 'leads.json');
+  fs.writeFileSync(file, JSON.stringify({
+    stale: { chatId: 'stale', updatedAt: 1_000, facts: { budget: 'old' } },
+    recent: { chatId: 'recent', updatedAt: 99_000_000, facts: { budget: 'current' } }
+  }));
+  fs.chmodSync(file, 0o644);
+
+  const leads = createLeadStore({ file, retentionDays: 1, now: () => 100_000_000 });
+  const persisted = JSON.parse(fs.readFileSync(file, 'utf8'));
+  assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  assert.equal(leads.get('stale'), null);
+  assert.equal(persisted.stale, undefined);
+  assert.equal(persisted.recent.facts.budget, 'current');
+});
+
 // --- tools and actions --------------------------------------------------
 
-test('tools: client mode never exposes internal or messaging tools', () => {
+test('tools: client mode only exposes chat-scoped history, never cross-chat messaging', () => {
   const registry = createToolRegistry({
     config: { requestTimeoutMs: 1000 },
     evolution: {},
@@ -258,8 +323,11 @@ test('tools: client mode never exposes internal or messaging tools', () => {
   const names = registry.selectSchemas('send a message to the group and look up what we said earlier', CLIENT)
     .map(schema => schema.function.name);
   assert.ok(!names.includes('send_message'));
-  assert.ok(!names.includes('search_history'));
+  assert.ok(names.includes('search_history'));
   assert.ok(!names.includes('list_chats'));
+  return registry.execute('search_history', { query: 'budget', chatId: 'other-chat' }, {
+    chatId: 'current-chat', kind: 'dm', mode: CLIENT, adminAuthorized: false
+  }).then(result => assert.match(result.error, /cross-chat history requires/));
 });
 
 test('tools: there is no booking or CRM tool to falsely claim success with', () => {

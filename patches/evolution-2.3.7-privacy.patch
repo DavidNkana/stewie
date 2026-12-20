@@ -1,0 +1,169 @@
+diff --git a/src/api/integrations/channel/whatsapp/whatsapp.baileys.service.ts b/src/api/integrations/channel/whatsapp/whatsapp.baileys.service.ts
+--- a/src/api/integrations/channel/whatsapp/whatsapp.baileys.service.ts
++++ b/src/api/integrations/channel/whatsapp/whatsapp.baileys.service.ts
+@@ -707 +706,0 @@ export class BaileysStartupService extends ChannelStartupService {
+-      console.log('CB:call', packet);
+@@ -713 +711,0 @@ export class BaileysStartupService extends ChannelStartupService {
+-      console.log('CB:ack,class:call', packet);
+@@ -944 +942,6 @@ export class BaileysStartupService extends ChannelStartupService {
+-          console.log('received on-demand history sync, messages=', messages);
++          this.logger.debug({
++            event: 'on_demand_history_sync',
++            messages: messages.length,
++            chats: chats.length,
++            contacts: contacts.length,
++          });
+@@ -1102 +1105 @@ export class BaileysStartupService extends ChannelStartupService {
+-            this.logger.warn(`Message ignored with messageStubParameters: ${JSON.stringify(received, null, 2)}`);
++            this.logger.warn('Message ignored due to messageStubParameters');
+@@ -1111 +1114 @@ export class BaileysStartupService extends ChannelStartupService {
+-              console.log('requested placeholder resync, id=', messageId);
++              this.logger.debug('Placeholder message resync requested');
+@@ -1113 +1116 @@ export class BaileysStartupService extends ChannelStartupService {
+-              console.log('Message received from phone, id=', requestId, received);
++              this.logger.debug('Message received from linked phone');
+@@ -1118 +1121 @@ export class BaileysStartupService extends ChannelStartupService {
+-              console.log('requested on-demand sync, id=', messageId);
++              this.logger.debug('On-demand history sync requested');
+@@ -1199 +1202 @@ export class BaileysStartupService extends ChannelStartupService {
+-                console.log(`Chat insert record ignored: ${received.key.remoteJid} - ${this.instanceId}`);
++                this.logger.debug('Chat insert record ignored');
+@@ -1475 +1478,7 @@ export class BaileysStartupService extends ChannelStartupService {
+-          this.logger.verbose(messageRaw);
++          this.logger.debug({
++            event: 'message_prepared',
++            messageType: messageRaw.messageType,
++            isGroup: messageRaw.key.remoteJid?.endsWith('@g.us') === true,
++            hasQuote: Boolean(messageRaw.contextInfo?.stanzaId),
++            mentionCount: messageRaw.contextInfo?.mentionedJid?.length || 0,
++          });
+@@ -1481,2 +1489,0 @@ export class BaileysStartupService extends ChannelStartupService {
+-          console.log(messageRaw);
+-
+@@ -1573 +1580,5 @@ export class BaileysStartupService extends ChannelStartupService {
+-        console.log('CACHE:', { cached, updateKey, messageTimestamp: update.messageTimestamp, secondsSinceEpoch });
++        this.logger.debug({
++          event: 'message_status_cache',
++          cacheHit: Boolean(cached),
++          hasTimestamp: Boolean(update.messageTimestamp),
++        });
+@@ -1722 +1733 @@ export class BaileysStartupService extends ChannelStartupService {
+-                console.log(`Chat insert record ignored: ${chatToInsert.remoteJid} - ${chatToInsert.instanceId}`);
++                this.logger.debug('Chat insert record ignored');
+@@ -4312 +4323 @@ export class BaileysStartupService extends ChannelStartupService {
+-        console.log(`Cache request for group: ${groupJid}`);
++        this.logger.debug('Group cache lookup');
+@@ -4322 +4333 @@ export class BaileysStartupService extends ChannelStartupService {
+-      console.log(`Cache request for group: ${groupJid} - not found`);
++      this.logger.debug('Group cache miss');
+@@ -4863 +4874 @@ export class BaileysStartupService extends ChannelStartupService {
+-    console.log('stanza', JSON.stringify(stanza));
++    this.logger.debug('Baileys send-node operation requested');
+diff --git a/src/api/integrations/event/webhook/webhook.controller.ts b/src/api/integrations/event/webhook/webhook.controller.ts
+--- a/src/api/integrations/event/webhook/webhook.controller.ts
++++ b/src/api/integrations/event/webhook/webhook.controller.ts
+@@ -15,0 +16,8 @@ import { EmitData, EventController, EventControllerInterface } from '../event.co
++  private destinationHost(value: string): string {
++    try {
++      return new URL(value).host;
++    } catch {
++      return 'invalid';
++    }
++  }
++
+@@ -118,2 +126,3 @@ export class WebhookController extends EventController implements EventControlle
+-            url: baseURL,
+-            ...webhookData,
++            instance: instanceName,
++            event,
++            destinationHost: this.destinationHost(baseURL),
+@@ -133 +142 @@ export class WebhookController extends EventController implements EventControlle
+-            await this.retryWebhookRequest(httpService, webhookData, `${origin}.sendData-Webhook`, baseURL, serverUrl);
++            await this.retryWebhookRequest(httpService, webhookData, `${origin}.sendData-Webhook`, baseURL);
+@@ -138 +147 @@ export class WebhookController extends EventController implements EventControlle
+-            message: `Todas as tentativas falharam: ${error?.message}`,
++            message: 'Webhook delivery failed',
+@@ -143 +151,0 @@ export class WebhookController extends EventController implements EventControlle
+-            stack: error?.stack,
+@@ -145,2 +153 @@ export class WebhookController extends EventController implements EventControlle
+-            url: baseURL,
+-            server_url: serverUrl,
++            destinationHost: this.destinationHost(baseURL),
+@@ -160,41 +167,39 @@ export class WebhookController extends EventController implements EventControlle
+         if (enabledLog) {
+           const logData = {
+             local: `${origin}.sendData-Webhook-Global`,
+-            url: globalURL,
+-            ...webhookData,
++            instance: instanceName,
++            event,
++            destinationHost: this.destinationHost(globalURL),
+           };
+ 
+           this.logger.log(logData);
+         }
+ 
+         try {
+           if (regex.test(globalURL)) {
+             const httpService = axios.create({
+               baseURL: globalURL,
+               timeout: webhookConfig.REQUEST?.TIMEOUT_MS ?? 30000,
+             });
+ 
+             await this.retryWebhookRequest(
+               httpService,
+               webhookData,
+               `${origin}.sendData-Webhook-Global`,
+               globalURL,
+-              serverUrl,
+             );
+           }
+         } catch (error) {
+           this.logger.error({
+             local: `${origin}.sendData-Webhook-Global`,
+-            message: `Todas as tentativas falharam: ${error?.message}`,
++            message: 'Global webhook delivery failed',
+             hostName: error?.hostname,
+             syscall: error?.syscall,
+             code: error?.code,
+             error: error?.errno,
+-            stack: error?.stack,
+             name: error?.name,
+-            url: globalURL,
+-            server_url: serverUrl,
++            destinationHost: this.destinationHost(globalURL),
+           });
+         }
+       }
+     }
+@@ -205 +211,0 @@ export class WebhookController extends EventController implements EventControlle
+-    serverUrl: string,
+@@ -226 +231 @@ export class WebhookController extends EventController implements EventControlle
+-            url: baseURL,
++            destinationHost: this.destinationHost(baseURL),
+@@ -238 +242 @@ export class WebhookController extends EventController implements EventControlle
+-            message: `Erro não recuperável (${error.response.status}): ${error?.message}. Cancelando retentativas.`,
++            message: `Erro não recuperável (${error.response.status}). Cancelando retentativas.`,
+@@ -243,2 +247 @@ export class WebhookController extends EventController implements EventControlle
+-            url: baseURL,
+-            server_url: serverUrl,
++            destinationHost: this.destinationHost(baseURL),
+@@ -251 +254 @@ export class WebhookController extends EventController implements EventControlle
+-          message: `Tentativa ${attempts}/${maxRetryAttempts} falhou: ${isTimeout ? 'Timeout da requisição' : error?.message}`,
++          message: `Tentativa ${attempts}/${maxRetryAttempts} falhou${isTimeout ? ': timeout' : ''}`,
+@@ -258 +260,0 @@ export class WebhookController extends EventController implements EventControlle
+-          stack: error?.stack,
+@@ -260,2 +262 @@ export class WebhookController extends EventController implements EventControlle
+-          url: baseURL,
+-          server_url: serverUrl,
++          destinationHost: this.destinationHost(baseURL),
+@@ -279 +280 @@ export class WebhookController extends EventController implements EventControlle
+-          url: baseURL,
++          destinationHost: this.destinationHost(baseURL),
+diff --git a/src/main.ts b/src/main.ts
+--- a/src/main.ts
++++ b/src/main.ts
+@@ -84 +83,0 @@ async function bootstrap() {
+-          const globalApiKey = configService.get<Auth>('AUTHENTICATION').API_KEY.KEY;
+@@ -98 +96,0 @@ async function bootstrap() {
+-            api_key: globalApiKey,

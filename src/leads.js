@@ -36,6 +36,12 @@ function createLeadStore(options = {}) {
     }
   }
 
+  try {
+    fs.chmodSync(file, 0o600);
+  } catch (error) {
+    if (error.code !== 'ENOENT') console.error('lead permissions could not be secured:', error.code || 'permission_error');
+  }
+
   function save() {
     const dir = path.dirname(path.resolve(file));
     fs.mkdirSync(dir, { recursive: true });
@@ -46,10 +52,18 @@ function createLeadStore(options = {}) {
 
   function prune() {
     const limit = now() - retentionDays * 24 * 60 * 60 * 1000;
+    let changed = false;
     for (const [chatId, record] of Object.entries(records)) {
-      if ((record.updatedAt || 0) < limit) delete records[chatId];
+      if ((record.updatedAt || 0) < limit) {
+        delete records[chatId];
+        changed = true;
+      }
     }
+    return changed;
   }
+
+  // Retention must remove expired records from disk as well as memory.
+  if (prune()) save();
 
   return {
     record(chatId, facts) {
@@ -71,11 +85,11 @@ function createLeadStore(options = {}) {
       return existing;
     },
     get(chatId) {
-      prune();
+      if (prune()) save();
       return records[chatId] || null;
     },
     all() {
-      prune();
+      if (prune()) save();
       return Object.values(records);
     },
     remove(chatId) {

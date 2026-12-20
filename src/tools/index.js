@@ -2,6 +2,7 @@ const { fetchUrl } = require('./fetch-url');
 const { readPdf } = require('./read-pdf');
 const { evaluateExpression, looksLikeMath } = require('./calculate');
 const { searchHistory } = require('./history');
+const { shortHash } = require('../logger');
 
 /**
  * The tool set exposed to the model.
@@ -52,7 +53,10 @@ function createToolRegistry(deps) {
         },
         required: ['source']
       },
-      execute: async ({ source }) => readPdf(source, { timeoutMs: config.requestTimeoutMs * 3 })
+      execute: async ({ source }) => readPdf(source, {
+        timeoutMs: config.requestTimeoutMs * 3,
+        allowedLocalDir: config.uploadDir
+      })
     },
     {
       name: 'create_reminder',
@@ -72,7 +76,7 @@ function createToolRegistry(deps) {
           when,
           createdBy: context.speakerName || null
         });
-        logger.info('reminder_created', { chat: context.chatId, id: item.id, due: item.due });
+        logger.info('reminder_created', { chat: shortHash(context.chatId), id: item.id, due: item.due });
         return item;
       }
     },
@@ -85,7 +89,13 @@ function createToolRegistry(deps) {
           chatId: { type: 'string', description: 'Optional: only reminders for this chat' }
         }
       },
-      execute: async ({ chatId }, context) => reminders.list({ chatId: chatId || context.chatId })
+      execute: async ({ chatId }, context) => {
+        const mayReadOtherChat = context.mode === 'ADMIN' && context.adminAuthorized === true;
+        if (chatId && chatId !== context.chatId && !mayReadOtherChat) {
+          throw new Error('reminders are limited to the current chat');
+        }
+        return reminders.list({ chatId: mayReadOtherChat && chatId ? chatId : context.chatId });
+      }
     },
     {
       name: 'search_history',
@@ -99,8 +109,13 @@ function createToolRegistry(deps) {
         required: ['query']
       },
       execute: async ({ query, chatId }, context) => {
-        const chats = chatId ? [chatId] : memory.chats().map(chat => chat.id);
-        return searchHistory({ evolution, chatId, query, chats });
+        if (!context.chatId) throw new Error('history search needs a verified current chat');
+        const mayReadOtherChat = context.mode === 'ADMIN' && context.adminAuthorized === true;
+        if (chatId && chatId !== context.chatId && !mayReadOtherChat) {
+          throw new Error('cross-chat history requires a verified admin identity');
+        }
+        const target = mayReadOtherChat && chatId ? chatId : context.chatId;
+        return searchHistory({ evolution, chatId: target, query, chats: [target] });
       }
     },
     {
@@ -121,6 +136,9 @@ function createToolRegistry(deps) {
         }
       },
       execute: async (facts, context) => {
+        if (context.kind !== 'dm' || context.mode !== 'CLIENT') {
+          throw new Error('client facts can only be recorded in that client\'s private chat');
+        }
         if (!leads) return { ok: true, result: { stored: false, note: 'no lead storage configured' } };
         const saved = leads.record(context.chatId, facts);
         return { stored: true, facts: saved.facts };
@@ -192,34 +210,43 @@ function createToolRegistry(deps) {
    * Handing the model the whole toolbox makes it explore (and loop) instead of
    * answering, and every extra round costs seconds in a chat.
    */
-  function selectSchemas(messageText, mode = 'CLIENT') {
-    const text = String(messageText || '').toLowerCase();
+  function selectSchemas(messageInput, mode = 'CLIENT', options = {}) {
+    const message = typeof messageInput === 'string' ? { text: messageInput } : (messageInput || {});
+    const history = Array.isArray(options.history) ? options.history : [];
+    const text = [...history.map(item => item?.text || ''), message.text || ''].join('\n').toLowerCase();
+    const hasPdfAttachment = /pdf/i.test(message.document?.mimetype || '')
+      || /\.pdf(?:$|\?)/i.test(message.document?.url || '');
+    const messageHasUrl = /https?:\/\//i.test(text);
+    const baseSafe = ['fetch_url', 'read_pdf', 'calculate', 'create_reminder', 'list_reminders'];
+
     if (mode === 'CLIENT') {
       // Client conversations never get internal team tools.
       return schemas.filter(schema => [
-        'fetch_url', 'read_pdf', 'calculate', 'create_reminder', 'list_reminders', 'record_client_facts'
+        ...baseSafe, 'record_client_facts', 'search_history'
       ].includes(schema.function.name)).filter(schema => {
         const name = schema.function.name;
-        if (name === 'fetch_url') return /https?:\/\//.test(text);
-        if (name === 'read_pdf') return /\.pdf\b|\bpdf\b/.test(text);
+        if (name === 'fetch_url') return messageHasUrl;
+        if (name === 'read_pdf') return hasPdfAttachment || /\.pdf\b|\bpdf\b/.test(text);
         if (name === 'calculate') return /\b(calculate|compute|work out|how much|total|cost|price|per cent|%)\b|[0-9].*[+\-*/x]/.test(text);
         if (name === 'create_reminder') return /\bremind\b|\breminder\b/.test(text);
         if (name === 'list_reminders') return /\breminders?\b/.test(text);
-        if (name === 'record_client_facts') return /\b(my|our) (business|app|store|company|idea|project|budget|platforms?)\b/i.test(text);
+        if (name === 'record_client_facts') return !message.isGroup && /\b(business|app|store|company|idea|project|budget|platforms?|features|timeline|launch)\b/i.test(text);
+        if (name === 'search_history') return /\b(earlier|before|last (week|month|time)|what did (we|i|you) (say|discuss)|history|previously)\b/.test(text);
         return false;
       });
     }
+    const selectedNames = [...baseSafe, 'search_history'];
+    if (mode === 'ADMIN' && options.adminAuthorized) selectedNames.push('list_chats');
     const wants = {
-      fetch_url: /https?:\/\/|\bwebsite\b|\bpage\b|\barticle\b|\blink\b/.test(text),
-      read_pdf: /\.pdf\b|\bpdf\b/.test(text),
+      fetch_url: messageHasUrl || /\b(website|page|article|link)\b/.test(text),
+      read_pdf: hasPdfAttachment || /\.pdf\b|\bpdf\b/.test(text),
       calculate: /\b(calculate|compute|work out|how much|total|cost|price|per cent|%)\b|[0-9].*[+\-*/x]/.test(text),
       create_reminder: /\bremind\b|\breminder\b|\bdon'?t let me forget\b/.test(text),
       list_reminders: /\breminders?\b/.test(text),
-      search_history: /\b(earlier|before|last (week|month|time)|what did (we|i|you) (say|discuss)|history|previously)\b/.test(text),
-      list_chats: /\b(send|message|dm|email|tell|ask)\b/.test(text),
-      send_message: /\b(send|message|dm|email|tell|ask|follow up|reply to)\b/.test(text)
+      search_history: mode !== 'SOCIAL' && /\b(earlier|before|last (week|month|time)|what did (we|i|you) (say|discuss)|history|previously)\b/.test(text),
+      list_chats: mode === 'ADMIN' && Boolean(options.adminAuthorized) && /\b(list|show) (the )?(groups|chats)\b/.test(text)
     };
-    const selected = schemas.filter(schema => wants[schema.function.name]);
+    const selected = schemas.filter(schema => selectedNames.includes(schema.function.name) && wants[schema.function.name]);
     return selected.length ? selected : [];
   }
 
@@ -234,6 +261,12 @@ function createToolRegistry(deps) {
       const tool = byName.get(name);
       if (!tool) throw new Error(`unknown tool: ${name}`);
       try {
+        if (name === 'send_message') {
+          throw new Error('cross-chat messaging is disabled until the authenticated confirmation workflow is configured');
+        }
+        if (name === 'list_chats' && !(context.mode === 'ADMIN' && context.adminAuthorized)) {
+          throw new Error('listing other chats requires a verified admin identity');
+        }
         const result = await tool.execute(args || {}, context);
         return { ok: true, result };
       } catch (error) {

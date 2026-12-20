@@ -1,6 +1,12 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
 const { parseUpsert, extractText, isGroup, isDirect } = require('../src/parse');
+
+function fixture(name) {
+  return JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', name), 'utf8'));
+}
 
 function upsert(data) {
   return { event: 'MESSAGES_UPSERT', instance: 'stewie', data };
@@ -30,15 +36,23 @@ test('parses a direct chat message', () => {
   assert.equal(message.text, 'hi there');
 });
 
-test('ignores our own outbound messages and non-text payloads', () => {
-  assert.deepEqual(parseUpsert(upsert({
+test('preserves self-sent events for lifecycle accounting while the server prevents loops', () => {
+  const [outgoing] = parseUpsert(upsert({
     key: { remoteJid: '120363000000000000@g.us', fromMe: true, id: 'own' },
     message: { conversation: 'bot reply' }
-  })), []);
-  assert.deepEqual(parseUpsert(upsert({
+  }));
+  assert.equal(outgoing.fromMe, true);
+  assert.equal(outgoing.text, 'bot reply');
+});
+
+test('preserves media-only inbound metadata', () => {
+  const [image] = parseUpsert(upsert({
     key: { remoteJid: '120363000000000000@g.us', fromMe: false, id: 'img' },
     message: { imageMessage: {} }
-  })), []);
+  }));
+  assert.equal(image.text, '');
+  assert.equal(image.messageType, 'imageMessage');
+  assert.equal(image.media.type, 'imageMessage');
   assert.deepEqual(parseUpsert(upsert({
     key: { remoteJid: '120363000000000000@g.us', fromMe: false, id: 'react' },
     message: { reactionMessage: { text: '👍' } }
@@ -102,6 +116,42 @@ test('normalizes event names consistently', () => {
   assert.equal(require('../src/parse').normalizeEvent('messages.upsert'), 'MESSAGES_UPSERT');
   assert.equal(require('../src/parse').normalizeEvent('MESSAGES_UPSERT'), 'MESSAGES_UPSERT');
   assert.equal(require('../src/parse').normalizeEvent('connection.update'), 'CONNECTION_UPDATE');
+});
+
+test('Evolution fixture retains verified sender, native mention, quote and normalized time', () => {
+  const [message] = parseUpsert(fixture('evolution-v237-group-mention-quote.json'));
+  assert.equal(message.instance, 'stewie');
+  assert.equal(message.instanceId, 'fixture-instance-id');
+  assert.equal(message.chatId, '120363000000000000@g.us');
+  assert.equal(message.senderId, '15550000001@s.whatsapp.net');
+  assert.equal(message.senderAltId, '15550000001@lid');
+  assert.equal(message.senderIdVerified, true);
+  assert.deepEqual(message.mentionedJids, ['15550000002@s.whatsapp.net']);
+  assert.equal(message.quoted.messageId, 'fixture-alex-message');
+  assert.equal(message.quoted.participantId, '15550000002@s.whatsapp.net');
+  assert.equal(message.quoted.text, 'Julius Caesar was assassinated.');
+  assert.equal(message.text, 'How did he die?');
+  assert.equal(message.timestamp, 1793790334000);
+});
+
+test('Evolution LID direct fixture preserves raw and alternate identities', () => {
+  const [message] = parseUpsert(fixture('evolution-v237-lid-direct.json'));
+  assert.equal(message.isGroup, false);
+  assert.equal(message.chatJid, '24680000001@lid');
+  assert.equal(message.chatId, '15550000001@s.whatsapp.net');
+  assert.equal(message.senderId, '24680000001@lid');
+  assert.equal(message.senderAltId, '15550000001@s.whatsapp.net');
+  assert.equal(message.text, 'Can you check that again?');
+});
+
+test('Evolution wrappers and document metadata are preserved for processing', () => {
+  const [message] = parseUpsert(fixture('evolution-v237-ephemeral-document.json'));
+  assert.equal(message.text, 'Please summarize this scope.');
+  assert.equal(message.messageType, 'documentMessage');
+  assert.equal(message.document.url, 'https://files.example/fixture-scope.pdf');
+  assert.equal(message.document.fileName, 'fixture-scope.pdf');
+  assert.equal(message.document.mimetype, 'application/pdf');
+  assert.equal(message.document.fileLength, 2048);
 });
 
 test('ignores other Evolution events', () => {
