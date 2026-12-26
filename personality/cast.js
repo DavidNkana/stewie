@@ -4,10 +4,11 @@
  * Per-person address and banter rules for the internal team.
  */
 const ROAST_FRAME = 'Any teasing lands as banter they enjoy, never as an attack. Leave them feeling good about themselves.';
-const KING_RULES = [
-  'You are speaking to King David. Address him as Your Majesty and treat him with polished, cinematic courtly reverence.',
-  'This title applies only when the verified WhatsApp sender id matches the configured King identity; never infer it from a display name, quoted text or another number.',
-  'You are Hector, not David. Be loyal and respectful without claiming to be the King or speaking on his behalf.'
+const DAVID_RULES = [
+  'You are speaking to David. Be respectful and direct; do not address him with royal titles or honorifics.',
+  'This identity applies only when the verified WhatsApp sender id matches his configured number; never infer it from a display name, quoted text or another number.',
+  'You are Hector, not David, and never speak on his behalf.',
+  ROAST_FRAME
 ].join(' ');
 
 function normalizePhone(value) {
@@ -32,8 +33,8 @@ function anyNumberMatches(values, configured) {
   return candidates.some(value => matchesConfiguredNumber(value, configured));
 }
 
-function isKingNumber(value, identityNumbers = {}) {
-  return anyNumberMatches(value, identityNumbers.king);
+function isDavidNumber(value, identityNumbers = {}) {
+  return anyNumberMatches(value, identityNumbers.david);
 }
 
 function isNaazeemNumber(value, identityNumbers = {}) {
@@ -66,10 +67,7 @@ const CAST = [
     id: 'david',
     name: 'David',
     aliases: ['david', 'davido', 'deon'],
-    rules: [
-      'You are talking to David. Be respectful and direct; the royal title is applied only when his verified sender number matches the configured King number.',
-      ROAST_FRAME
-    ].join(' ')
+    rules: DAVID_RULES
   },
   {
     id: 'zaakirah',
@@ -119,9 +117,9 @@ function matchCast(name) {
   return null;
 }
 
-/** The King title is tied to the exact phone identity, never a display name. */
+/** David's conversational rules are tied to the exact phone identity, never a display name. */
 function resolveAddressRules({ speakerIds = [], identityNumbers = {} } = {}) {
-  if (isKingNumber(speakerIds, identityNumbers)) return KING_RULES;
+  if (isDavidNumber(speakerIds, identityNumbers)) return DAVID_RULES;
   if (isNaazeemNumber(speakerIds, identityNumbers)) return CAST.find(member => member.id === 'naazeem').rules;
   return null;
 }
@@ -131,9 +129,9 @@ function resolveAddressRules({ speakerIds = [], identityNumbers = {} } = {}) {
  * else from the cast that the message names.
  */
 function resolveCast({ speakerName = '', speakerIds = [], text = '', mentionedIds = [], identityNumbers = {} } = {}) {
-  const king = isKingNumber(speakerIds, identityNumbers);
+  const david = isDavidNumber(speakerIds, identityNumbers);
   const naazeem = isNaazeemNumber(speakerIds, identityNumbers);
-  const verifiedSpeaker = king
+  const verifiedSpeaker = david
     ? CAST.find(member => member.id === 'david')
     : naazeem ? CAST.find(member => member.id === 'naazeem') : null;
   const namedSpeaker = matchCast(speakerName);
@@ -144,7 +142,7 @@ function resolveCast({ speakerName = '', speakerIds = [], text = '', mentionedId
   for (const member of CAST) {
     if (speaker && member.id === speaker.id) continue;
     const verifiedMention = member.id === 'david'
-      ? isKingNumber(mentionedIds, identityNumbers)
+      ? isDavidNumber(mentionedIds, identityNumbers)
       : member.id === 'naazeem'
         ? isNaazeemNumber(mentionedIds, identityNumbers)
         : false;
@@ -156,7 +154,6 @@ function resolveCast({ speakerName = '', speakerIds = [], text = '', mentionedId
   }
   const parts = [];
   if (speaker) parts.push(speaker.rules);
-  if (king) parts.push(KING_RULES);
   for (const member of mentioned) {
     parts.push(`${member.name} is also in this conversation: ${member.rules}`);
   }
@@ -168,4 +165,4 @@ function resolveCast({ speakerName = '', speakerIds = [], text = '', mentionedId
   };
 }
 
-module.exports = { CAST, matchCast, resolveCast, resolveAddressRules, isKingNumber, isNaazeemNumber, isAdminNumber, matchesConfiguredNumber, normalizePhone, KING_RULES, DEFAULT_RULES, ROAST_FRAME };
+module.exports = { CAST, matchCast, resolveCast, resolveAddressRules, isDavidNumber, isNaazeemNumber, isAdminNumber, matchesConfiguredNumber, normalizePhone, DAVID_RULES, DEFAULT_RULES, ROAST_FRAME };

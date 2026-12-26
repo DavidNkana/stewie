@@ -16,7 +16,7 @@ function tempFile() {
   return path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'stewie-')), 'state.json');
 }
 
-function build({ reply = 'sure thing', prefetch } = {}) {
+function build({ reply = 'sure thing', prefetch, chat } = {}) {
   const config = {
     ...buildConfig({
       STEWIE_WEBHOOK_TOKEN: WEBHOOK_TOKEN,
@@ -26,7 +26,7 @@ function build({ reply = 'sure thing', prefetch } = {}) {
       STEWIE_BOT_ALIASES: 'Stewie',
       STEWIE_BOT_NUMBER: '+15550000002',
       STEWIE_NAAZEEM_NUMBER: '+15550000003',
-      STEWIE_KING_NUMBER: '+15550000004',
+      STEWIE_DAVID_NUMBER: '+15550000004',
       STEWIE_ADMIN_NUMBERS: '+15550000003,+15550000004',
       STEWIE_INTERNAL_GROUP_IDS: '120363000000000000@g.us'
     }),
@@ -52,7 +52,7 @@ function build({ reply = 'sure thing', prefetch } = {}) {
       builtMessages.push(input);
       return [{ role: 'user', content: 'test' }];
     },
-    chat: async () => ({ content: reply, toolCalls: [] })
+    chat: chat || (async () => ({ content: reply, toolCalls: [] }))
   };
   const tools = { schemas: [], selectSchemas: () => [], execute: async () => ({ ok: true, result: null }), has: () => false };
   const policy = createPolicy(config);
@@ -118,6 +118,42 @@ test('a mentioned group message produces one reply', async () => {
   assert.doesNotMatch(prompts[0], /internal team group ids/);
 });
 
+test('Hector mentions are answered in new groups without per-group setup', async () => {
+  const app = build();
+  const groups = [
+    '120363000000000000@g.us',
+    '120363000000000001@g.us',
+    '120363000000000002@g.us'
+  ];
+  for (const [index, jid] of groups.entries()) {
+    await request(app.handler, 'POST', `/webhook/${WEBHOOK_TOKEN}`, webhookPayload('Hector, can you check this?', {
+      id: `new-group-mention-${index}`,
+      jid
+    }));
+    await settle();
+  }
+  assert.deepEqual(app.sent.map(item => item.to), groups);
+});
+
+test('a mandatory Hector mention is retried if the response provider fails once', async () => {
+  let calls = 0;
+  const app = build({
+    chat: async () => {
+      calls += 1;
+      if (calls === 1) throw new Error('transient model failure');
+      return { content: 'I am here.', toolCalls: [] };
+    }
+  });
+  app.config.maxMessageAttempts = 2;
+  await request(app.handler, 'POST', `/webhook/${WEBHOOK_TOKEN}`, webhookPayload('Hector, are you there?', {
+    id: 'transient-mention-failure'
+  }));
+  await new Promise(resolve => setTimeout(resolve, 1250));
+  assert.equal(calls, 2);
+  assert.equal(app.sent.length, 1);
+  assert.equal(app.sent[0].text, 'I am here.');
+});
+
 test('duplicate deliveries of the same message id reply once', async () => {
   const { handler, sent } = build();
   const payload = webhookPayload('stewie ping', { id: 'dup-1' });
@@ -153,23 +189,24 @@ test('direct chats reply without needing a group to be enabled', async () => {
   assert.equal(sent.length, 1);
 });
 
-test('only the exact WhatsApp sender JID adds King address rules to a client prompt', async () => {
+test('David is recognized only by his exact sender JID and never receives a royal title', async () => {
   const valid = build();
   await request(valid.handler, 'POST', `/webhook/${WEBHOOK_TOKEN}`, webhookPayload('hello', {
-    id: 'king-valid',
+    id: 'david-valid',
     jid: '15550000004@s.whatsapp.net'
   }));
   await settle();
-  assert.match(valid.prompts[0], /King David/);
-  assert.match(valid.prompts[0], /Your Majesty/);
+  assert.match(valid.prompts[0], /speaking to David/);
+  assert.match(valid.prompts[0], /do not address him with royal titles/);
+  assert.doesNotMatch(valid.prompts[0], /Your Majesty|King David/);
 
   const malformed = build();
   await request(malformed.handler, 'POST', `/webhook/${WEBHOOK_TOKEN}`, webhookPayload('stewie hello', {
-    id: 'king-invalid',
+    id: 'david-invalid',
     participant: '15550000004@evil.example'
   }));
   await settle();
-  assert.doesNotMatch(malformed.prompts[0], /King David|Your Majesty/);
+  assert.doesNotMatch(malformed.prompts[0], /speaking to David|Your Majesty|King David/);
 });
 
 test('native mention and quoted reply engage Hector without typed aliases', async () => {

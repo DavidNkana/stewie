@@ -58,7 +58,7 @@ function buildConfig(env = process.env) {
     identityNumbers: {
       bot: env.STEWIE_BOT_NUMBER || '',
       naazeem: env.STEWIE_NAAZEEM_NUMBER || '',
-      king: env.STEWIE_KING_NUMBER || '',
+      david: env.STEWIE_DAVID_NUMBER || '',
       admins: csv(env.STEWIE_ADMIN_NUMBERS)
     },
     socialGroupIds: csv(env.STEWIE_SOCIAL_GROUP_IDS || DEFAULTS.socialGroupIds),
