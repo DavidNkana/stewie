@@ -23,7 +23,11 @@ function messageIdempotencyKey(message, defaultInstance) {
 }
 
 function safeErrorCode(error) {
-  return String(error?.code || error?.name || 'processing_error').replace(/[^a-z0-9_-]/gi, '_').slice(0, 64);
+  const status = Number(error?.status);
+  const value = Number.isInteger(status) && status >= 100 && status <= 599
+    ? `http_${status}`
+    : error?.code || error?.name || 'processing_error';
+  return String(value).replace(/[^a-z0-9_-]/gi, '_').slice(0, 64);
 }
 
 function safePath(pathname) {

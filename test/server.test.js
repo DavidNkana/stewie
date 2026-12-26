@@ -37,6 +37,7 @@ function build({ reply = 'sure thing', prefetch, chat } = {}) {
   const sent = [];
   const prompts = [];
   const builtMessages = [];
+  const logs = [];
   const evolution = {
     sendText: async (to, text) => { sent.push({ to, text }); return { ok: true }; },
     groupInfo: async () => ({ subject: 'Test Group' }),
@@ -56,9 +57,9 @@ function build({ reply = 'sure thing', prefetch, chat } = {}) {
   };
   const tools = { schemas: [], selectSchemas: () => [], execute: async () => ({ ok: true, result: null }), has: () => false };
   const policy = createPolicy(config);
-  const logger = { info() {}, warn() {}, error() {}, debug() {} };
+  const logger = Object.fromEntries(['info', 'warn', 'error', 'debug'].map(level => [level, (event, data) => logs.push({ level, event, data })]));
   const handler = createHandler({ config, evolution, memory, policy, brain, tools, logger, prefetch });
-  return { handler, memory, sent, prompts, builtMessages, config, evolution, brain, tools };
+  return { handler, memory, sent, prompts, builtMessages, logs, config, evolution, brain, tools };
 }
 
 function request(handler, method, url, body = '', headers = {}) {
@@ -320,6 +321,27 @@ test('mandatory replies cannot be silenced by the model token', async () => {
   await settle();
   assert.equal(app.sent.length, 1);
   assert.doesNotMatch(app.sent[0].text, /^\[SILENT\]$/i);
+});
+
+test('model HTTP failures log only a safe status code and still send a fallback', async () => {
+  const app = build();
+  app.config.maxMessageAttempts = 1;
+  app.brain.chat = async () => {
+    const error = new Error('provider response body must not be logged');
+    error.status = 400;
+    throw error;
+  };
+
+  await request(app.handler, 'POST', `/webhook/${WEBHOOK_TOKEN}`, webhookPayload('Hector, are you there?', {
+    id: 'safe-provider-error'
+  }));
+  await settle();
+
+  const failure = app.logs.find(entry => entry.event === 'brain_failed');
+  assert.equal(failure.data.code, 'http_400');
+  assert.equal(JSON.stringify(failure).includes('provider response body'), false);
+  assert.equal(app.sent.length, 1);
+  assert.match(app.sent[0].text, /response service is having trouble/);
 });
 
 test('admin routes require the bearer token', async () => {
