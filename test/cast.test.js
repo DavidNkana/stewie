@@ -70,7 +70,7 @@ test('a verified native mention can identify Naazeem; text/display spoofing cann
   assert.doesNotMatch(spoofed.rules, /Supreme Leader|Master Naazeem/);
 });
 
-test('Alex, Naazeem and David phone mappings remain distinct', () => {
+test('Hector, Naazeem and David phone mappings remain distinct', () => {
   assert.equal(isNaazeemNumber('+15550000001', identityNumbers), true);
   assert.equal(isKingNumber('+15550000003', identityNumbers), true);
   assert.equal(isAdminNumber('+15550000001', identityNumbers), true);

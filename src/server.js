@@ -233,13 +233,13 @@ function createHandler(deps) {
     }, kind);
 
     const settings = memory.settings(chatId, kind);
-    const quotedIsAlex = Boolean(message.quoted && (
+    const quotedIsBot = Boolean(message.quoted && (
       memory.isBotMessage(chatId, message.quoted.messageId, kind)
       || matchesConfiguredNumber([message.quoted.participantId, message.quoted.participantAltId], config.identityNumbers.bot)
     ));
     const promptMessage = message.quoted ? {
       ...message,
-      quoted: { ...message.quoted, isAlexMessage: quotedIsAlex }
+      quoted: { ...message.quoted, isBotMessage: quotedIsBot }
     } : message;
     const continuation = memory.hasActiveConversation(
       chatId,
@@ -291,7 +291,7 @@ function createHandler(deps) {
     }
 
     const chatName = message.isGroup ? await resolveGroupName(chatId) : settings.name;
-    const personaKey = settings.persona || config.persona || config.personaId || 'alex';
+    const personaKey = settings.persona || config.persona || config.personaId || 'hector';
     if (memory.applyPersona(chatId, personaKey, kind)) {
       logger.info('persona_selected', { chat: shortHash(chatId), persona: personaKey });
     }

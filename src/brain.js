@@ -191,7 +191,7 @@ function createBrain(config, fetchImpl = fetch) {
     const currentText = String(message.text || '').trim()
       || (message.media ? `[Attached ${message.media.type || 'media'}: ${message.media.fileName || 'file'}]` : '[Non-text WhatsApp message]');
     const quoteContext = message.quoted?.text
-      ? `\n[Replying to ${message.quoted.isAlexMessage ? 'Alex' : speakerLabel({ name: message.quoted.participantName, senderId: message.quoted.participantId })}: ${String(message.quoted.text).slice(0, 1000)}]`
+      ? `\n[Replying to ${message.quoted.isBotMessage ? 'Hector' : speakerLabel({ name: message.quoted.participantName, senderId: message.quoted.participantId })}: ${String(message.quoted.text).slice(0, 1000)}]`
       : '';
     const currentContent = `${speakerLabel({ name: message.senderName, senderId: message.senderId || message.senderAltId })}: ${currentText}${quoteContext}`;
 

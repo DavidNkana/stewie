@@ -127,7 +127,7 @@ test('Evolution fixture retains verified sender, native mention, quote and norma
   assert.equal(message.senderAltId, '15550000001@lid');
   assert.equal(message.senderIdVerified, true);
   assert.deepEqual(message.mentionedJids, ['15550000002@s.whatsapp.net']);
-  assert.equal(message.quoted.messageId, 'fixture-alex-message');
+  assert.equal(message.quoted.messageId, 'fixture-hector-message');
   assert.equal(message.quoted.participantId, '15550000002@s.whatsapp.net');
   assert.equal(message.quoted.text, 'Julius Caesar was assassinated.');
   assert.equal(message.text, 'How did he die?');
