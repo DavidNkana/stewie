@@ -334,6 +334,21 @@ test('temporary pairing QR token is read-only and does not grant admin access', 
   })).status, 401);
 });
 
+test('temporary pairing page refreshes its QR and remains read-only', async () => {
+  const { handler } = build();
+  const result = await request(handler, 'GET', '/pair/qr-link-secret');
+  assert.equal(result.status, 200);
+  assert.match(result.headers['content-type'], /text\/html/);
+  assert.equal(result.headers['cache-control'], 'no-store, no-cache, must-revalidate');
+  assert.equal(result.headers['referrer-policy'], 'no-referrer');
+  assert.match(result.body, /setInterval\(refreshQr,8000\)/);
+  assert.match(result.body, /\/pair\.png\//);
+  assert.equal((await request(handler, 'GET', '/pair/wrong')).status, 401);
+  assert.equal((await request(handler, 'GET', '/admin/groups', '', {
+    authorization: 'Bearer qr-link-secret'
+  })).status, 401);
+});
+
 test('configuration rejects reusing the admin token as the QR link token', () => {
   const config = buildConfig({
     EVOLUTION_API_KEY: 'evolution-secret',
