@@ -17,8 +17,15 @@ test('free text is treated as a text persona', () => {
 
 test('no value falls back to the default persona', () => {
   const persona = resolvePersona(null);
-  assert.equal(persona.id, 'stewie');
+  assert.equal(persona.id, 'hector');
   assert.equal(persona.source, 'default');
+});
+
+test('persisted Alex persona selections resolve to Hector with the same voice', () => {
+  const persona = resolvePersona('alex');
+  assert.equal(persona.id, 'hector');
+  assert.equal(persona.name, 'Hector');
+  assert.match(persona.text, /attentive, sharp, warm and socially perceptive/);
 });
 
 test('persona ids are case insensitive', () => {
@@ -35,6 +42,7 @@ test('the registry exposes the built in personas', () => {
 test('hitch is a sales persona, not a romance persona', () => {
   const persona = resolvePersona('hitch');
   assert.equal(persona.id, 'hitch');
+  assert.match(persona.text, /Hector Hitchens/);
   assert.match(persona.text, /sell sand/);
   assert.match(persona.text, /No flirting, no romance/);
   assert.match(persona.text, /never invent facts/);

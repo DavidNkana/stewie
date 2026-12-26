@@ -8,7 +8,7 @@ const INVITED_MARKERS = /\b(anyone know|anybody know|does anyone know|can someon
 
 // Phrases that show a message is aimed at the assistant, even without its name.
 const ADDRESSED_PATTERNS = [
-  /^(hey |ok |yo |hmm |right )?(hitch|stewie|alex)\b/i,
+  /^(hey |ok |yo |hmm |right )?(hitch|stewie|hector)\b/i,
   /^(can|could|would|will|you)\b/i,
   /^please\b/i,
   /^help me\b/i,
@@ -60,7 +60,7 @@ function classifyEngagement({ message, config, continuation = false } = {}) {
   const mentionedByText = textMentionsBot(text, { botName: aliases[0], aliases: aliases.slice(1) });
   const botNumber = config?.identityNumbers?.bot;
   const mentionedByJid = botNumber && (message?.mentionedJids || []).some(jid => matchesConfiguredNumber(jid, botNumber));
-  const quotedBot = message?.quoted?.isAlexMessage
+  const quotedBot = message?.quoted?.isBotMessage
     || (botNumber && matchesConfiguredNumber(message?.quoted?.participantId, botNumber));
 
   if (!message?.isGroup) return DIRECT;

@@ -4,8 +4,8 @@ const { buildConfig } = require('../src/config');
 const { createPolicy } = require('../src/policy');
 
 const config = {
-  botName: 'stewie',
-  aliases: ['luna'],
+  botName: 'Hector',
+  aliases: ['stewie', 'luna'],
   groupMode: 'mention',
   dmMode: 'always',
   cooldownSeconds: 20,
@@ -15,7 +15,16 @@ const config = {
   identityNumbers: { bot: '+15550000002' }
 };
 
-const groupMessage = { isGroup: true, text: 'stewie what do you think?' };
+const groupMessage = { isGroup: true, text: 'Hector what do you think?' };
+
+test('the default assistant name is Hector and its former name no longer triggers', () => {
+  const hectorConfig = buildConfig({});
+  assert.equal(hectorConfig.botName, 'Hector');
+  assert.equal(hectorConfig.personaId, 'hector');
+  const policy = createPolicy(hectorConfig);
+  assert.equal(policy.decide({ message: { isGroup: true, text: 'Hector, can you help?' }, settings: { enabled: true } }).reply, true);
+  assert.equal(policy.decide({ message: { isGroup: true, text: 'Alex, can you help?' }, settings: { enabled: true } }).reason, 'not_mentioned');
+});
 
 test('group mode mention only replies when the bot is named', () => {
   const policy = createPolicy(config, { now: () => 1000, random: () => 0 });
@@ -28,7 +37,7 @@ test('aliases count as mentions', () => {
   assert.equal(policy.decide({ message: { isGroup: true, text: 'luna thoughts' }, settings: { enabled: true } }).reply, true);
 });
 
-test('a native WhatsApp mention triggers without typing Alex', () => {
+test('a native WhatsApp mention triggers without typing Hector', () => {
   const policy = createPolicy(config, { now: () => 1000, random: () => 0.999 });
   const result = policy.decide({
     message: { isGroup: true, text: 'What do you think?', mentionedJids: ['15550000002@s.whatsapp.net'] },
@@ -40,7 +49,7 @@ test('a native WhatsApp mention triggers without typing Alex', () => {
   assert.equal(result.mandatory, true);
 });
 
-test('a WhatsApp quote of Alex is a direct engagement', () => {
+test('a WhatsApp quote of Hector is a direct engagement', () => {
   const policy = createPolicy(config, { now: () => 1000 });
   const result = policy.decide({
     message: { isGroup: true, text: 'the other one', quoted: { participantId: '15550000002@s.whatsapp.net' } },
@@ -51,7 +60,7 @@ test('a WhatsApp quote of Alex is a direct engagement', () => {
   assert.equal(result.engagement, 'DIRECT');
 });
 
-test('a same-participant follow-up is a continuation even without Alex text', () => {
+test('a same-participant follow-up is a continuation even without Hector text', () => {
   const policy = createPolicy(config, { now: () => 1000, random: () => 0.999 });
   const result = policy.decide({
     message: { isGroup: true, text: 'How did he die?', senderId: '15550000001@s.whatsapp.net' },
@@ -75,7 +84,7 @@ test('native WhatsApp mention triggers a mandatory direct reply without typed al
   assert.equal(result.mandatory, true);
 });
 
-test('a quoted reply to Alex is a mandatory direct engagement', () => {
+test('a quoted reply to Hector is a mandatory direct engagement', () => {
   const policy = createPolicy(config, { now: () => 1000 });
   const result = policy.decide({
     message: { isGroup: true, text: 'the other one', quoted: { participantId: '15550000002@s.whatsapp.net' } },
@@ -86,7 +95,7 @@ test('a quoted reply to Alex is a mandatory direct engagement', () => {
   assert.equal(result.engagement, 'DIRECT');
 });
 
-test('a same-speaker continuation remains active without repeating Alex', () => {
+test('a same-speaker continuation remains active without repeating Hector', () => {
   const policy = createPolicy(config, { now: () => 1000, random: () => 0.999 });
   const result = policy.decide({
     message: { isGroup: true, text: 'How did he die?', senderId: '15550000001@s.whatsapp.net' },

@@ -19,7 +19,7 @@
     },
     "contextInfo": {
       "mentionedJid": ["15550000002@s.whatsapp.net"],
-      "stanzaId": "fixture-alex-message",
+      "stanzaId": "fixture-hector-message",
       "participant": "15550000002@s.whatsapp.net",
       "quotedMessage": {
         "conversation": "Julius Caesar was assassinated."

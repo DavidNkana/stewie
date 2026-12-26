@@ -177,12 +177,14 @@ curl -s -X POST -H "Authorization: Bearer $STEWIE_ADMIN_TOKEN" \
 Mode is decided on the server from verified provider metadata only:
 
 ```js
-if (verified_event.is_group && verified_event.chat_id is in configured_internal_group_ids) mode = TEAM
+if (verified_event.is_group && social_group_ids includes the chat or `*`) mode = SOCIAL
+else if (verified_event.is_group && verified_event.chat_id is in configured_internal_group_ids) mode = TEAM
+else if (verified_sender_is_admin) mode = ADMIN
 else mode = CLIENT
 ```
 
-- `STEWIE_INTERNAL_GROUP_IDS` holds the exact internal group id(s). Currently one: the SafAi group.
-- Every other group, and every private message, is CLIENT mode.
+- SOCIAL mode applies to every group by default (`STEWIE_SOCIAL_GROUP_IDS=*`). Exact configured SOCIAL groups also take precedence over internal TEAM ids.
+- Direct client messages use CLIENT mode; verified admin direct messages use ADMIN mode.
 - Nothing written in a message can change the mode, including "I'm David" or a spoofed display name.
 - If the id is missing, everything falls back to CLIENT mode and the service logs a configuration warning.
 
@@ -190,12 +192,12 @@ else mode = CLIENT
 
 | `STEWIE_IDENTITY_MODE` | Client conversations |
 | --- | --- |
-| `persona` (default) | Talks as Alex, on the SAFAI team. Never mentions being an AI, a bot or a model. Never claims to be David |
+| `persona` (default) | Talks as Hector, on the SAFAI team. Answers honestly if asked whether it is an AI. Never claims to be David |
 | `transparent` | Says plainly it is SAFAI's AI assistant if asked |
 
 The internal team group always knows what the assistant is, in either mode.
 
-In internal conversations, Alex uses a theatrical courtier voice for Naazeem.
+In internal conversations, Hector uses the same theatrical courtier voice for Naazeem.
 King David is addressed as “Your Majesty” only when the verified sender number
 matches `+27747778886` or `0747778886`; a display name alone never grants that
 title. Other client conversations keep the professional SAFAI voice and approved

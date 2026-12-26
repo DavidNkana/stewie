@@ -22,7 +22,7 @@ function build({ reply = 'sure thing', prefetch } = {}) {
       STEWIE_WEBHOOK_TOKEN: WEBHOOK_TOKEN,
       STEWIE_ADMIN_TOKEN: ADMIN_TOKEN,
       STEWIE_QR_LINK_TOKEN: 'qr-link-secret',
-      STEWIE_BOT_NAME: 'Alex',
+      STEWIE_BOT_NAME: 'Hector',
       STEWIE_BOT_ALIASES: 'Stewie',
       STEWIE_BOT_NUMBER: '+15550000002',
       STEWIE_NAAZEEM_NUMBER: '+15550000003',
@@ -172,7 +172,7 @@ test('only the exact WhatsApp sender JID adds King address rules to a client pro
   assert.doesNotMatch(malformed.prompts[0], /King David|Your Majesty/);
 });
 
-test('native mention and quoted reply engage Alex without typed aliases', async () => {
+test('native mention and quoted reply engage Hector without typed aliases', async () => {
   const app = build({ reply: 'Who do you mean?' });
   await request(app.handler, 'POST', `/webhook/${WEBHOOK_TOKEN}`, webhookPayload('Who was Julius Caesar?', {
     id: 'native-mention',
@@ -194,7 +194,7 @@ test('native mention and quoted reply engage Alex without typed aliases', async 
   }));
   await settle();
   assert.equal(app.sent.length, 2);
-  assert.equal(app.builtMessages[1].message.quoted.isAlexMessage, true);
+  assert.equal(app.builtMessages[1].message.quoted.isBotMessage, true);
   assert.equal(app.builtMessages[1].history.some(entry => entry.messageId === 'quoted-followup'), false);
 });
 
@@ -227,10 +227,10 @@ test('PDF attachment text is prefetched into the model context', async () => {
 test('messages accepted before a batch persistence failure are still scheduled', async () => {
   const app = build();
   app.config.maxInboxPending = 1;
-  const first = JSON.parse(webhookPayload('Alex, first message', { id: 'batch-first' }));
+  const first = JSON.parse(webhookPayload('Hector, first message', { id: 'batch-first' }));
   const second = structuredClone(first.data);
   second.key.id = 'batch-second';
-  second.message = { conversation: 'Alex, second message' };
+  second.message = { conversation: 'Hector, second message' };
   const batch = JSON.stringify({ ...first, data: [first.data, second] });
 
   const failedBatch = await request(app.handler, 'POST', `/webhook/${WEBHOOK_TOKEN}`, batch);
@@ -244,7 +244,7 @@ test('messages accepted before a batch persistence failure are still scheduled',
   assert.equal(app.sent.length, 2);
 });
 
-test('same speaker can continue a question thread without repeating Alex', async () => {
+test('same speaker can continue a question thread without repeating Hector', async () => {
   const app = build({ reply: 'What is your budget?' });
   await request(app.handler, 'POST', `/webhook/${WEBHOOK_TOKEN}`, webhookPayload('I need a booking app', {
     id: 'budget-question',
@@ -276,7 +276,7 @@ test('another participant does not inherit someone else’s active thread', asyn
 
 test('mandatory replies cannot be silenced by the model token', async () => {
   const app = build({ reply: '[SILENT]' });
-  await request(app.handler, 'POST', `/webhook/${WEBHOOK_TOKEN}`, webhookPayload('Alex, what is 2+2?', {
+  await request(app.handler, 'POST', `/webhook/${WEBHOOK_TOKEN}`, webhookPayload('Hector, what is 2+2?', {
     id: 'mandatory-silent',
     contextInfo: { mentionedJid: ['15550000002@s.whatsapp.net'] }
   }));
