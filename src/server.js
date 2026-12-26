@@ -677,6 +677,57 @@ function createHandler(deps) {
     return json(res, 200, { code: payload?.code ?? null, pairingCode: payload?.pairingCode ?? null, count: payload?.count ?? null });
   }
 
+  function handlePairPage(res, token, expectedToken) {
+    if (!expectedToken || !safeEqual(token, expectedToken)) return json(res, 401, { error: 'unauthorized' });
+    const scriptToken = JSON.stringify(expectedToken).replace(/</g, '\\u003c');
+    const html = `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Pair Hector with WhatsApp</title>
+  <style>
+    :root{color-scheme:dark;font:16px system-ui,sans-serif;background:#111827;color:#f9fafb}
+    body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;box-sizing:border-box}
+    main{width:min(100%,420px);text-align:center;background:#1f2937;border-radius:20px;padding:28px;box-sizing:border-box}
+    h1{margin:0 0 12px;font-size:1.5rem}
+    p{line-height:1.5;color:#d1d5db}
+    img{display:block;width:min(100%,340px);aspect-ratio:1;margin:20px auto;background:#fff;border-radius:8px;image-rendering:pixelated}
+    #status{font-size:.9rem;color:#9ca3af}
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Pair Hector</h1>
+    <p>On your phone, open WhatsApp → Linked devices → Link a device, then scan this code. It refreshes automatically while this page is open.</p>
+    <img id="qr" alt="Current WhatsApp pairing QR code">
+    <p id="status" aria-live="polite">Loading a fresh QR…</p>
+  </main>
+  <script>
+    const token=${scriptToken};
+    const qr=document.getElementById('qr');
+    const status=document.getElementById('status');
+    function refreshQr(){qr.src='/pair.png/'+encodeURIComponent(token)+'?v='+Date.now()}
+    qr.addEventListener('load',()=>status.textContent='QR refreshed. Scan the current code now.');
+    qr.addEventListener('error',()=>status.textContent='Could not refresh the QR. Keep this page open and it will retry.');
+    refreshQr();
+    setInterval(refreshQr,8000);
+  </script>
+</body>
+</html>`;
+    res.writeHead(200, {
+      'content-type': 'text/html; charset=utf-8',
+      'content-length': Buffer.byteLength(html),
+      'cache-control': 'no-store, no-cache, must-revalidate',
+      pragma: 'no-cache',
+      'referrer-policy': 'no-referrer',
+      'x-content-type-options': 'nosniff',
+      'content-security-policy': "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    });
+    return res.end(html);
+  }
+
   async function requireAdmin(req, res) {
     const header = req.headers.authorization || '';
     const token = header.startsWith('Bearer ') ? header.slice(7) : '';
@@ -804,6 +855,10 @@ function createHandler(deps) {
 
       if (req.method === 'GET' && pathname.startsWith('/pair.png/')) {
         return await handleQrWithToken(res, decodeURIComponent(pathname.slice('/pair.png/'.length)), true, config.qrLinkToken);
+      }
+
+      if (req.method === 'GET' && pathname.startsWith('/pair/')) {
+        return handlePairPage(res, decodeURIComponent(pathname.slice('/pair/'.length)), config.qrLinkToken);
       }
 
       if (req.method === 'GET' && pathname.startsWith('/qr/')) {
