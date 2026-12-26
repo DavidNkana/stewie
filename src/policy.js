@@ -114,10 +114,10 @@ function createPolicy(config, options = {}) {
       return { reply: false, reason: 'cooldown', engagement, mandatory };
     }
 
-    if (config.maxRepliesPerChatPerHour && chatReplyCount >= config.maxRepliesPerChatPerHour) {
+    if (!mandatory && config.maxRepliesPerChatPerHour && chatReplyCount >= config.maxRepliesPerChatPerHour) {
       return { reply: false, reason: 'hard_rate_limit', limit: 'chat_hourly_cap', engagement, mandatory };
     }
-    if (config.maxRepliesPerHour && globalReplyCount >= config.maxRepliesPerHour) {
+    if (!mandatory && config.maxRepliesPerHour && globalReplyCount >= config.maxRepliesPerHour) {
       return { reply: false, reason: 'hard_rate_limit', limit: 'global_hourly_cap', engagement, mandatory };
     }
 

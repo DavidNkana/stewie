@@ -4,7 +4,7 @@ const {
   matchCast,
   resolveCast,
   resolveAddressRules,
-  isKingNumber,
+  isDavidNumber,
   isNaazeemNumber,
   isAdminNumber
 } = require('../personality/cast');
@@ -12,7 +12,7 @@ const {
 const identityNumbers = {
   bot: '+15550000002',
   naazeem: '+15550000001',
-  king: '+15550000003',
+  david: '+15550000003',
   admins: ['+15550000001', '+15550000003']
 };
 
@@ -32,11 +32,12 @@ test('verified Naazeem number receives the courtier personality', () => {
   assert.match(cast.rules, /give it tactfully/);
 });
 
-test('verified David number receives King address, independently of Naazeem', () => {
+test('verified David number receives respectful direct address without royal titles', () => {
   const cast = resolveCast({ speakerIds: ['15550000003@s.whatsapp.net'], text: 'hello', identityNumbers });
   assert.equal(cast.speaker.id, 'david');
-  assert.match(cast.rules, /King David/);
-  assert.match(cast.rules, /Your Majesty/);
+  assert.match(cast.rules, /speaking to David/);
+  assert.match(cast.rules, /do not address him with royal titles or honorifics/);
+  assert.doesNotMatch(cast.rules, /Your Majesty|King David/);
   assert.doesNotMatch(cast.rules, /Supreme Leader/);
 });
 
@@ -46,7 +47,7 @@ test('display names alone never grant either principal identity', () => {
   assert.equal(naazeem.speaker, null);
   assert.equal(david.speaker, null);
   assert.doesNotMatch(naazeem.rules, /Supreme Leader|Master Naazeem/);
-  assert.doesNotMatch(david.rules, /Your Majesty|King David/);
+  assert.doesNotMatch(david.rules, /Your Majesty|King David|royal titles/);
   assert.equal(resolveAddressRules({ speakerIds: [], identityNumbers }), null);
 });
 
@@ -72,21 +73,21 @@ test('a verified native mention can identify Naazeem; text/display spoofing cann
 
 test('Hector, Naazeem and David phone mappings remain distinct', () => {
   assert.equal(isNaazeemNumber('+15550000001', identityNumbers), true);
-  assert.equal(isKingNumber('+15550000003', identityNumbers), true);
+  assert.equal(isDavidNumber('+15550000003', identityNumbers), true);
   assert.equal(isAdminNumber('+15550000001', identityNumbers), true);
   assert.equal(isAdminNumber('15550000003@s.whatsapp.net', identityNumbers), true);
-  assert.equal(isKingNumber('+15550000002', identityNumbers), false);
+  assert.equal(isDavidNumber('+15550000002', identityNumbers), false);
   assert.equal(isNaazeemNumber('+15550000002', identityNumbers), false);
 });
 
-test('malformed phone strings and untrusted JID domains never grant King status', () => {
+test('malformed phone strings and untrusted JID domains never grant David identity', () => {
   for (const value of [
     'name15550000003',
     '15550000003@evil.example',
     '+15550000003@evil.example',
     '15550000003:device@s.whatsapp.net'
   ]) {
-    assert.equal(isKingNumber(value, identityNumbers), false, value);
+    assert.equal(isDavidNumber(value, identityNumbers), false, value);
     assert.equal(resolveAddressRules({ speakerIds: [value], identityNumbers }), null, value);
   }
 });

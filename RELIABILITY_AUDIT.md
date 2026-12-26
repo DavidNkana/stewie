@@ -1,4 +1,4 @@
-# Alex Reliability Pilot Audit
+# Hector Reliability Pilot Audit
 
 Audit snapshot: 2026-12-20. This is the evidence and scope for the first reliability pilot, not approval for a broad memory or autonomous-action rollout.
 
@@ -9,12 +9,12 @@ Audit snapshot: 2026-12-20. This is the evidence and scope for the first reliabi
 - Stewie: loopback-only on `127.0.0.1:8099`.
 - Model: `gpt-5.6-luna`, OpenAI Chat Completions. A live non-client smoke completion succeeded.
 - WhatsApp state: Evolution reports `open`; the webhook is registered.
-- Current account/identity mapping provided by the operator: Alex's linked account `+27727778886`; Naazeem `+27747778886`; King David `+260768479144`.
+- Current account/identity mapping provided by the operator: Hector's linked account `+27727778886`; Naazeem `+27747778886`; David `+260768479144` (direct address, no royal title).
 - Conversation policy: direct messages `always`; other groups `mention`; the exact `SafAi` internal group is `always` and TEAM-routed. Unknown groups remain CLIENT-routed.
 
 ## Observed baseline
 
-These are operational counts, not a direct-reply success rate. The logs do not yet label whether a skipped message was actually addressed to Alex.
+These are operational counts, not a direct-reply success rate. The logs do not yet label whether a skipped message was actually addressed to Hector.
 
 - Last 24 hours: 68 `messages.upsert` events, 8 replies accepted by Evolution, 51 policy skips, and 1 model failure.
 - Of the policy skips: 48 were `not_mentioned`, 2 `mode_never`, and 1 `cooldown`.
@@ -24,7 +24,7 @@ These are operational counts, not a direct-reply success rate. The logs do not y
 
 ## Confirmed root causes
 
-1. Group policy `mention` checks only message text. The parser drops Evolution's native `mentionedJid`, quote author, quoted message ID and quoted content; it has no continuation state. Thus a reply to Alex or a follow-up without the literal name is classified as `not_mentioned`.
+1. Group policy `mention` checks only message text. The parser drops Evolution's native `mentionedJid`, quote author, quoted message ID and quoted content; it has no continuation state. Thus a reply to Hector or a follow-up without the literal name is classified as `not_mentioned`.
 2. The triggering message is recorded before history is assembled, then the same message is appended again by `brain.buildMessages`; the model can see it twice.
 3. Webhook handling acknowledges HTTP 200 before durable acceptance, marks a message processed before queued work completes, and uses an in-memory per-chat queue. A restart can therefore lose accepted work.
 4. Cooldowns and per-chat/global hourly limits are applied to explicit replies. The model can also suppress an addressed group message with `[SILENT]`.
@@ -52,7 +52,7 @@ Meridian approved this bounded reliability/security pilot and blocked the full p
 
 ## Working-tree implementation status
 
-- Stewie work is on `feat/alex-reliability-pilot`; `npm test` passes all 160 tests, including webhook engagement, speaker-scoped continuity, durable inbox recovery, cooldown-free direct replies, tool authorization, identity checks, and URL/PDF protections.
+- The reliability pilot is deployed on `main`; the current follow-up fixes guarantee direct Hector mentions bypass hourly caps and ensure transient model failures retry instead of stranding inbox entries. `npm test` passes all 168 tests, including group mentions, retry recovery, speaker-scoped continuity, tool authorization, identity checks, and URL/PDF protections.
 - The Evolution logging fix is replayable using `patches/evolution-2.3.7-privacy.patch` followed by `patches/evolution-2.3.7-privacy-followup.patch`. Both apply cleanly to the audited 2.3.7 base, and `npm run build` succeeds.
 - The working tree now routes every group to SOCIAL by default, including the former internal group; direct client messages remain CLIENT and verified admin DMs remain ADMIN. The reply cooldown is set to zero. These changes remain uncommitted and undeployed.
 - No live WhatsApp send test was performed. Live verification should use a controlled internal chat after the config is set and changes are explicitly shipped.

@@ -163,12 +163,26 @@ test('the application default has no reply cooldown', () => {
 
 test('per-chat and global hourly caps are enforced', () => {
   const policy = createPolicy(config, { now: () => 1000, random: () => 0 });
-  const capped = policy.decide({ message: groupMessage, settings: { enabled: true }, chatReplyCount: 3 });
+  const ambient = { isGroup: true, text: 'morning all' };
+  const capped = policy.decide({ message: ambient, settings: { enabled: true, mode: 'always' }, chatReplyCount: 3 });
   assert.equal(capped.reason, 'hard_rate_limit');
   assert.equal(capped.limit, 'chat_hourly_cap');
-  const global = policy.decide({ message: groupMessage, settings: { enabled: true }, globalReplyCount: 10 });
+  const global = policy.decide({ message: ambient, settings: { enabled: true, mode: 'always' }, globalReplyCount: 10 });
   assert.equal(global.reason, 'hard_rate_limit');
   assert.equal(global.limit, 'global_hourly_cap');
+});
+
+test('explicit Hector mentions bypass hourly caps', () => {
+  const policy = createPolicy(config, { now: () => 1000, random: () => 0 });
+  const decision = policy.decide({
+    message: { isGroup: true, text: 'Hector, please help.' },
+    settings: { enabled: true, mode: 'mention' },
+    chatReplyCount: 100,
+    globalReplyCount: 1000
+  });
+  assert.equal(decision.reply, true);
+  assert.equal(decision.engagement, 'DIRECT');
+  assert.equal(decision.reason, 'direct');
 });
 
 test('probability gate only suppresses ambient replies', () => {

@@ -84,6 +84,7 @@ function createHandler(deps) {
   const chains = new Map();
   const inFlightInbox = new Set();
   const retryTimers = new Map();
+  const deferredInboxRetries = new Map();
 
   /** Serializes work per chat so replies never interleave in the same chat. */
   function enqueue(chatId, task) {
@@ -467,7 +468,12 @@ function createHandler(deps) {
   }
 
   function scheduleInbox(queueId, chatId, delayMs = 0) {
-    if (inFlightInbox.has(queueId) || retryTimers.has(queueId)) return;
+    if (retryTimers.has(queueId)) return;
+    if (inFlightInbox.has(queueId)) {
+      const existing = deferredInboxRetries.get(queueId);
+      deferredInboxRetries.set(queueId, existing === undefined ? delayMs : Math.min(existing, delayMs));
+      return;
+    }
     const timer = setTimeout(() => {
       retryTimers.delete(queueId);
       enqueueInbox(queueId, chatId);
@@ -494,7 +500,12 @@ function createHandler(deps) {
       })
       .finally(() => {
         inFlightInbox.delete(queueId);
-        if (retryDelay !== null) scheduleInbox(queueId, chatId, retryDelay);
+        const deferredDelay = deferredInboxRetries.get(queueId);
+        deferredInboxRetries.delete(queueId);
+        const nextDelay = retryDelay === null
+          ? deferredDelay
+          : deferredDelay === undefined ? retryDelay : Math.min(retryDelay, deferredDelay);
+        if (nextDelay !== undefined) scheduleInbox(queueId, chatId, nextDelay);
       });
   }
 
