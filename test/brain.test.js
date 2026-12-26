@@ -27,8 +27,55 @@ test('reasoning models omit temperature and use max_completion_tokens', async ()
   const answer = await brain.generate({ message: { text: 'hi' }, history: [], settings: {}, kind: 'dm' });
   assert.equal(answer, 'answer');
   assert.equal(captured.body.temperature, undefined);
+  assert.equal(captured.body.reasoning_effort, undefined);
   assert.equal(captured.body.max_completion_tokens, 500);
   assert.equal(captured.url, 'https://api.test/v1/chat/completions');
+});
+
+test('reasoning models disable reasoning effort when function tools are sent', async () => {
+  let captured;
+  const brain = createBrain({
+    model: 'gpt-5.6-luna',
+    modelBaseUrl: 'https://api.test/v1',
+    modelApiKey: 'k',
+    requestTimeoutMs: 5000,
+    maxReplyChars: 900
+  }, async (url, options) => {
+    captured = JSON.parse(options.body);
+    return response('answer');
+  });
+
+  await brain.chat([{ role: 'user', content: 'Check this page.' }], {
+    maxTokens: 2000,
+    tools: [{ type: 'function', function: { name: 'fetch_url', parameters: { type: 'object', properties: { url: { type: 'string' } }, required: ['url'] } } }]
+  });
+
+  assert.equal(captured.reasoning_effort, 'none');
+  assert.equal(captured.max_completion_tokens, 2000);
+  assert.equal(captured.tools.length, 1);
+  assert.equal(captured.temperature, undefined);
+});
+
+test('other reasoning models keep their default tool reasoning settings', async () => {
+  let captured;
+  const brain = createBrain({
+    model: 'gpt-5.4',
+    modelBaseUrl: 'https://api.test/v1',
+    modelApiKey: 'k',
+    requestTimeoutMs: 5000,
+    maxReplyChars: 900
+  }, async (url, options) => {
+    captured = JSON.parse(options.body);
+    return response('answer');
+  });
+
+  await brain.chat([{ role: 'user', content: 'Check this page.' }], {
+    maxTokens: 2000,
+    tools: [{ type: 'function', function: { name: 'fetch_url', parameters: { type: 'object', properties: { url: { type: 'string' } }, required: ['url'] } } }]
+  });
+
+  assert.equal(captured.reasoning_effort, undefined);
+  assert.equal(captured.max_completion_tokens, 2000);
 });
 
 test('standard models send temperature and max_tokens', async () => {

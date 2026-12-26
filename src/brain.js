@@ -3,6 +3,7 @@ const { resolveCast } = require('../personality/cast');
 const { shortHash } = require('./logger');
 
 const REASONING_MODEL = /^(gpt-5|gpt-6|o1|o3|o4)/i;
+const TOOL_REASONING_CONFLICT_MODEL = /^gpt-5\.6(?:-|$)/i;
 const THINK_BLOCK = /<think>[\s\S]*?<\/think>/gi;
 const SILENT_TOKEN = '[SILENT]';
 
@@ -119,6 +120,10 @@ function createBrain(config, fetchImpl = fetch) {
     if (tools && tools.length) body.tools = tools;
     if (REASONING_MODEL.test(config.model)) {
       body.max_completion_tokens = maxTokens;
+      // GPT-5.6 Chat Completions rejects function tools with its default
+      // reasoning effort. Tool-selection rounds are constrained by schemas,
+      // so disable reasoning only for those rounds; final answers retain it.
+      if (tools?.length && TOOL_REASONING_CONFLICT_MODEL.test(config.model)) body.reasoning_effort = 'none';
     } else {
       body.max_tokens = maxTokens;
       body.temperature = 0.8;
